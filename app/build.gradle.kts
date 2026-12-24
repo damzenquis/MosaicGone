@@ -23,8 +23,8 @@ android {
         minSdk = 29
         targetSdk = 35
         // MosaicGone v0.1: a new app (new applicationId), so the version count starts again
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6.0"
         ndk {
             // Galaxy A17 and nearly every current phone are arm64; armeabi-v7a covers older 32-bit ones.
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

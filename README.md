@@ -1,140 +1,166 @@
-﻿<p align="center"><img src="branding/mosaicgone_logo.png" alt="MosaicGone" width="320"></p>
+<p align="center">
+  <img src="branding/mosaicgone_logo.png" alt="MosaicGone logo" width="260">
+</p>
 
-# MosaicGone
+<h1 align="center">MosaicGone</h1>
 
-MosaicGone is an Android application for on-device image and video restoration. It locates regions degraded by
-pixelation (mosaic, block averaging) in photos, animated GIFs and videos, and reconstructs them with a temporal video
-restoration network, for both camera footage and animation. All processing runs locally on the phone: no account, no
-upload and no network access (the app does not request the internet permission).
+<p align="center">
+  Open-source, on-device restoration of pixelated photos, GIFs and videos for Android.<br>
+  Finds the mosaic, rebuilds the area, and leaves the rest of the picture alone.<br>
+  No account, no uploads, no network access.
+</p>
 
-Version 0.5 · Android 10 or newer · 64-bit and 32-bit ARM phones · License: AGPL-3.0
+<p align="center">
+  <a href="https://github.com/damzenquis/MosaicGone/releases/latest"><b>Download the latest APK</b></a>
+  · Version 0.6.0 · Android 10 or newer · License: AGPL-3.0
+</p>
 
-## Research context
+<p align="center">
+  <img src="docs/screenshots/main-light.png" alt="Main screen with a photo and a model chosen, light theme" width="190">
+  <img src="docs/screenshots/more-options-light.png" alt="More Options, with each setting explained, light theme" width="190">
+  <img src="docs/screenshots/before-after-dark.png" alt="Before and after comparison of a restored picture, dark theme" width="190">
+  <img src="docs/screenshots/main-dark.png" alt="Main screen, dark theme" width="190">
+</p>
 
-The project studies how far recent restoration methods can be brought to ordinary phones:
-
-- **Detection and restoration of block-averaged regions.** A YOLOX-Nano detector with a mask head segments pixelated
-  regions; a BasicVSR++ recurrent network reconstructs them from neighbouring frames.
-- **Knowledge distillation for low-power devices.** MosaicGone's own restorer (32 channels, 5 blocks) is distilled from
-  a larger BasicVSR++ teacher (64 channels, 15 blocks) and fine-tuned with perceptual and adversarial losses; it runs
-  about 2x faster than the teacher on phones.
-- **Mobile inference engineering.** ONNX Runtime on ARM CPUs, temporally consistent chunked processing, and full-precision
-  10-bit/HDR video input.
-- **Robustness of pixelation as a privacy measure.** How much detail a learned model can recover from block averaging
-  bears on whether mosaics are a sufficient way to anonymise images; see the responsible-use section below.
-
-Models, training data and evaluation are documented in [`MODELS.md`](MODELS.md) and
-[`model-development/`](model-development/README.md).
-
-## Responsible use
-
-MosaicGone is intended for restoring images and video you own or are licensed to process, and for research on image
-restoration and on the limits of pixelation.
-
-- Do not use it to reveal people, faces, text or other details that were pixelated to protect someone's privacy or
-  identity.
-- Do not use it on intimate or sexual imagery of any person without their consent, or to create such imagery.
-- Results are reconstructions, not recoveries of the original: they are plausible estimates and can contain errors or
-  invented detail. Do not treat them as evidence of what was hidden.
-- You are responsible for complying with the laws that apply to you and to the material you process.
+> **Please use it responsibly.** Results are plausible reconstructions, not the original image. See
+> [Responsible use](#responsible-use).
 
 ## Features
 
-- **Photos, GIFs and videos.** Pick from the Gallery, or from Files: any folder, SD card, USB drive or cloud app.
+- **Photos, GIFs and videos:** pick from the Gallery, or from Files (any folder, SD card, USB drive or cloud app).
 - **Two restoration models:**
-  - **BasicVSR++, Scaled (32 channels, 5 blocks):** MosaicGone's own model, trained to be light and fast on phones.
-  - **Lada BasicVSR++ generic v1.2 (64 channels, 15 blocks):** the original Lada model, about 2x slower on phones.
-
-  Both use MosaicGone's YOLOX-Nano detector to locate the pixelated regions.
-- **Temporally consistent video.** Videos are processed 16 frames at a time, looking backwards and forwards, so the
-  restored area does not flicker.
-- **Optional sharpening.** Real-ESRGAN can sharpen the restored area only, never the rest of the picture. It can run
-  on the phone's spare CPU cores while the next frames are processed.
-- **Auto-Select Options** reads the phone and the file, and picks settings with a time estimate, explaining each choice.
+  - **BasicVSR++, Scaled:** MosaicGone's own model, trained to be light and fast on phones.
+  - **Lada BasicVSR++ generic v1.2:** the original full-size Lada model, about 2× slower on phones.
+- **Steady video:** frames are restored 16 at a time, looking backwards and forwards, to keep the restored area from
+  flickering.
+- **Auto-Select Options:** reads your phone and your file, picks the settings, explains each choice, and estimates how
+  long a video will take.
+- **More Options:** detection threshold, smoothing, start time and duration, size, threads and more, each explained in
+  the app. By default the largest mosaic in each frame is restored; one option treats every mosaic in the frame as a
+  single area, which works best when they are close together.
+- **Optional sharpening:** Real-ESRGAN can sharpen the restored area only, never the rest of the picture.
 - **Keeps the source's quality:**
-  - Videos keep their bitrate, codec family (HEVC stays HEVC where possible), colour standard and audio.
-  - Photos keep their format and colour profile.
-  - GIFs keep their palettes and timing.
-  - There is no size or length limit.
-- **Runs in the background** with the screen off, with progress in the notification. If Android stops the app, the next
-  start says why and saves the log.
-- **Detailed log** for every job (timing per step, what was restored and why), saved as text.
+  - Videos keep their audio, bitrate and colour standard, and HEVC stays HEVC where the phone allows it.
+  - Photos keep their colour profile and format (HEIC is saved as JPEG).
+  - GIFs keep their palettes, timing and size.
+- **10-bit and HDR video:** read at full precision and converted to standard (SDR) colour.
+- **Before and after:** drag to compare a restored photo or GIF with the original.
+- **Runs in the background:** jobs continue with the screen off, with progress in the notification. If Android stops the
+  app, the next start tells you why and saves the log.
+- **Detailed logs:** timing for each step, which parts of a video were restored, and why others were not.
 - **Light and dark themes.**
+- **Private by design:** the app does not request the internet permission. Everything runs on the phone.
 
 ## Install
 
-1. Download the latest `MosaicGone-v<version>.apk` from https://github.com/damzenquis/MosaicGone/releases.
-2. Open it on the phone and allow installing apps from that source when Android asks.
+1. Download the latest `MosaicGone-v<version>.apk` from the
+   [releases page](https://github.com/damzenquis/MosaicGone/releases/latest).
+2. Open it on your phone and allow installing from that source.
 
-Updates install over the previous version. An APK you build yourself is signed with a different key, so it cannot
-replace an official release (or the other way round) without uninstalling first.
+Requirements: Android 10 (API 29) or newer, on a 64-bit or 32-bit ARM phone. Updates install over the previous version.
 
 ## Use
 
-1. **Step 1:** choose a photo, GIF or video.
-2. **Step 2:** choose a model. It is asked for every job.
+1. Choose a photo, GIF or video.
+2. Choose a model.
 3. Optional: tap **Auto-Select Options**, or open **More Options**.
-4. Tap **Run!**. The first time, Android asks to let MosaicGone run in the background; allowing it keeps long jobs alive.
-5. Results:
-   - photos and GIFs: `Pictures/MosaicGone`
-   - videos: `Movies/MosaicGone`
-   - logs: `Download/MosaicGone`
+4. Tap **Run!**.
 
-The in-app **Help** explains every option.
+| Result | Saved in |
+|---|---|
+| Photos and GIFs | `Pictures/MosaicGone` |
+| Videos | `Movies/MosaicGone` |
+| Logs | `Download/MosaicGone` |
 
-**Video formats:** MP4, MOV, 3GP, MKV, WebM and MPEG-TS (H.264, HEVC, VP8/VP9, and AV1 where the phone has a decoder).
-AVI, WMV and FLV must be converted first. 10-bit and HDR videos are read at full precision and converted to standard
-(SDR) colour.
+Video is slow: expect a second or more per frame, depending on the phone. Try a short part first with **Start time** and
+**Duration**.
 
-## Models
+**Video formats:** MP4, MOV, 3GP, MKV, WebM and MPEG-TS, with H.264, HEVC, VP8/VP9, or AV1 where the phone can decode it.
+Convert AVI, WMV and FLV first.
 
-| Model | Files in the app | License |
-|---|---|---|
-| MosaicGone detector (YOLOX-Nano + mask head) | `mosaicgone_detector.onnx` | AGPL-3.0 |
-| MosaicGone restorer (BasicVSR++, 32 channels / 5 blocks) | `mosaicgone_restorer.onnx` (16 frames), `mosaicgone_restorer_t4.onnx` (4 frames, for photos and short stretches) | AGPL-3.0 |
-| Lada restorer generic v1.2 | `lada_restorer.onnx`, `lada_restorer_t4.onnx` | AGPL-3.0, Lada Authors |
-| Real-ESRGAN realesr-animevideov3 | `realesr-animevideov3.onnx` | BSD 3-Clause |
-| Real-ESRGAN realesr-general-x4v3 | `realesr-general-x4v3_dn000.onnx`, `_dn050.onnx`, `_dn100.onnx` (denoise strength 0, 0.5 and 1 built in) | BSD 3-Clause |
+## How it works
 
-There are five models in nine files. Each restorer comes in a 16-frame and a 4-frame version, and the general Real-ESRGAN
-model comes with three denoise levels.
+1. **Find:** a YOLOX-Nano detector with a mask head locates the pixelated area in every frame.
+2. **Steady:** its position is smoothed over time, so the restored area does not jump around.
+3. **Restore:** a BasicVSR++ network rebuilds the area, using neighbouring frames in videos and GIFs.
+4. **Blend:** the result is feathered back into the original frame, after sharpening if you turned it on.
 
-Where each model came from, its checksums, and how it was trained and converted: [`MODELS.md`](MODELS.md).
-The original checkpoints: [`Releases/`](Releases/README.md). Training and export code:
-[`model-development/`](model-development/README.md).
+MosaicGone's own restorer was distilled from the larger Lada model, then fine-tuned with perceptual and adversarial
+losses. Everything runs on the CPU through ONNX Runtime. [MODELS.md](MODELS.md) covers where each model came from, its
+checksums, and how it was trained and converted.
 
-## Build
+## Building
 
-See [`BUILDING.md`](BUILDING.md). In short, with JDK 17 and the Android SDK (platform 35):
+The models are already in the repository. With JDK 17 and the Android SDK (platform 35):
 
 ```bat
 gradlew.bat :app:assembleDebug
 ```
 
-## Repository layout
+See [BUILDING.md](BUILDING.md) for setup and signed release builds. An APK you build yourself has a different signature,
+so uninstall the official release before installing it.
 
-| Path | Contents |
-|---|---|
-| `app/` | the Android app: screens, background service, video and photo input and output |
-| `core/` | the processing engine (plain Kotlin): detection, restoration, sharpening, pipeline, Auto-Select; with PC tests |
-| `app/src/main/assets/models/` | the nine ONNX model files |
-| `model-development/` | model definitions, training, check and export scripts |
-| `Releases/` | original checkpoints for the AGPL-3.0 models |
-| `tools/` | Real-ESRGAN conversion and test-reference scripts |
-| `branding/` | the logo |
-| `third_party_licenses/` | license texts of everything MosaicGone includes |
+## Testing
 
-## License
+```bat
+gradlew.bat :core:test :app:testDebugUnitTest
+```
 
-MosaicGone is free software, released under the GNU Affero General Public License version 3 (AGPL-3.0); see
-[`LICENSE`](LICENSE). Copyright (C) 2026 damzenquis.
+The engine tests run the real models on a PC, using sample images and a synthetic clip included in the repository. See
+[core/testdata/README.md](core/testdata/README.md) for the fixtures.
 
-It includes models and code from other projects, each under its own license. They are all listed in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md), which is also shown in the app (License → Notices).
+## Project layout
 
-## Contact and support
+```
+app/                       The Android app: screens, background service, video and photo input and output
+  src/main/assets/models/  The nine ONNX model files
+core/                      The engine in plain Kotlin: finding, restoring, sharpening, Auto-Select, and tests
+model-development/         Model definitions, training, checking and export scripts
+Releases/                  Original checkpoints for the AGPL-3.0 models
+tools/                     Real-ESRGAN conversion and test clip scripts
+branding/                  The logo
+docs/screenshots/          The pictures on this page
+third_party_licenses/      License texts of everything MosaicGone includes
+```
 
-- Projects and issues: https://github.com/damzenquis
-- Buy me a coffee and drop an idea while you're at it: https://ko-fi.com/damzenquis
+## Changes
+
+What changed in each version is listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Roadmap
+
+To be announced.
+
+## Responsible use
+
+MosaicGone is for restoring images and video you own or are licensed to process, and for research on image restoration
+and on the limits of pixelation as a privacy measure.
+
+- Do not use it to reveal people, faces, text or other details that were pixelated to protect someone's privacy or
+  identity.
+- Do not use it on intimate or sexual imagery of any person without their consent, or to create such imagery.
+- Results are estimates and can contain errors or invented detail. Do not treat them as evidence of what was hidden.
+- You are responsible for complying with the laws that apply to you and to the material you process.
+
+## Contributing and support
+
+Bug reports and ideas are welcome in [Issues](https://github.com/damzenquis/MosaicGone/issues). For a bug, please attach
+the job's log from `Download/MosaicGone`; it includes your file's name and phone model, so check it before posting.
+
+If you like the app, you can [buy me a coffee](https://ko-fi.com/damzenquis).
+
+## License and credits
+
+MosaicGone is licensed under the [GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0). You may use, change
+and share it, including commercially; if you distribute it, or a changed version, you must also make the full source
+available under the same license. Copyright (C) 2026 damzenquis.
+
+It builds on [Lada](https://github.com/ladaapp/lada) (AGPL-3.0),
+[DeepMosaics](https://github.com/HypoX64/DeepMosaics) (GPL-3.0),
+[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause),
+[YOLOX](https://github.com/Megvii-BaseDetection/YOLOX) (Apache-2.0),
+[BasicVSR++](https://github.com/ckkelvinchan/BasicVSR_PlusPlus) (Apache-2.0),
+[MMagic](https://github.com/open-mmlab/mmagic) (Apache-2.0) and ONNX Runtime (MIT). The full list is in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and in the app under License › Notices.
 
 Developed with assistance from AI coding tools.
