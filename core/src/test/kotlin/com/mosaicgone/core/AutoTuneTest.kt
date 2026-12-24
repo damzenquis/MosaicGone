@@ -6,9 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoTuneTest {
-    private val a17 = AutoTune.Device(perfCores = 2, effCores = 6, perfGHz = 2.4, effGHz = 2.0, heterogeneous = true, ramGB = 3.6, heapMB = 512)
-    private val flagship = AutoTune.Device(perfCores = 4, effCores = 4, perfGHz = 3.3, effGHz = 2.0, heterogeneous = true, ramGB = 12.0, heapMB = 512)
-    private val quad = AutoTune.Device(perfCores = 4, effCores = 4, perfGHz = 1.8, effGHz = 1.8, heterogeneous = false, ramGB = 2.0, heapMB = 256)
+    private val a17 = AutoTune.Device(perfCores = 2, effCores = 6, perfGHz = 2.4, effGHz = 2.0, heterogeneous = true, heapMB = 512)
+    private val flagship = AutoTune.Device(perfCores = 4, effCores = 4, perfGHz = 3.3, effGHz = 2.0, heterogeneous = true, heapMB = 512)
+    private val quad = AutoTune.Device(perfCores = 4, effCores = 4, perfGHz = 1.8, effGHz = 1.8, heterogeneous = false, heapMB = 256)
     private val clip = AutoTune.Media(AutoTune.Kind.VIDEO, 848, 478, fps = 25.0, durationSec = 25.4)
     private val model = Options(modelName = Options.RESTORER)
 

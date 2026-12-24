@@ -182,6 +182,16 @@ object Media {
         ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
     }
 
+    /**
+     * The name [uri] was really saved under: when a file called [asked] is already there, Android saves the new one as
+     * "name (1)" by itself.
+     */
+    fun savedName(ctx: Context, uri: Uri, asked: String): String = runCatching {
+        ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.ifEmpty { null } ?: asked
+
     class Saved(val uri: Uri, val name: String, val note: String)
 
     /**
@@ -237,7 +247,7 @@ object Media {
             }
             publish(ctx, uri)
             val cs = if (src.colorSpace.isSrgb) "" else " · colour space ${src.colorSpace.name}"
-            return Saved(uri, name, note + cs)
+            return Saved(uri, savedName(ctx, uri, name), note + cs)
         } finally {
             bmp.recycle()
         }

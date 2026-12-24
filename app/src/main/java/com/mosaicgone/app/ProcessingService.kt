@@ -92,7 +92,8 @@ class ProcessingService : Service() {
         }
         // the full log as a .txt next to the user's downloads, linked from the result screen
         val logFile = try {
-            LogFile(Media.saveText(applicationContext, progress.text(), logName), logName)
+            val uri = Media.saveText(applicationContext, progress.text(), logName)
+            LogFile(uri, Media.savedName(applicationContext, uri, logName))
         } catch (e: Exception) {
             progress.log("Could not save the log file: ${e.message}")
             null

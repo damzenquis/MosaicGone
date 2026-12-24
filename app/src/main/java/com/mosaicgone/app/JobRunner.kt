@@ -331,7 +331,7 @@ class JobRunner(
         val uri = timing.measure("save") { Media.saveGif(ctx, gif, name) }
         progress.log(String.format(Locale.US, "   saved GIF with the source palettes: %d bytes (source %d, %.0f%%)", gif.size, bytes.size, 100.0 * gif.size / bytes.size))
         framesOut = out.size
-        return uri to "Pictures/MosaicGone/$name"
+        return uri to "Pictures/MosaicGone/${Media.savedName(ctx, uri, name)}"
     }
 
     private fun runVideo(): Pair<Uri, String> {
@@ -407,8 +407,9 @@ class JobRunner(
         for ((i, f) in files.withIndex()) {
             val name = if (i == 0) "$base.mp4" else "${base}_part${i + 1}.mp4"
             val uri = timing.measure("save") { Media.saveVideo(ctx, f, name) }
-            if (first == null) first = uri to "Movies/MosaicGone/$name"
-            if (i > 0) progress.log("   also saved Movies/MosaicGone/$name")
+            val savedAs = "Movies/MosaicGone/${Media.savedName(ctx, uri, name)}"
+            if (first == null) first = uri to savedAs
+            if (i > 0) progress.log("   also saved $savedAs")
         }
         return first ?: throw IllegalStateException("No frames were produced.")
     }

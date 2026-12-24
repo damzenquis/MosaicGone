@@ -11,9 +11,11 @@
     <string name="fps">FPS (0 = original)</string>
     <string name="more_options">More Options</string>
     <string name="run">Run!</string>
-    <string name="sharp_tip">For a grainier, sharper and more \"realistic\" quality using our BasicVSR++ model, open More Options and tick \"Sharpen the cleaned area only\" and choose one of the Real-ESRGAN sharpeners with denoise at 0.</string>
+    <string name="sharp_tip">For a more \"realistic\" quality using our BasicVSR++ model, open More Options and pick \"Sharpen the cleaned area only\", then choose one of the sharpeners with denoise at 0.</string>
+    <string name="menu">Menu</string>
     <string name="auto_select">Auto-Select Options</string>
     <string name="support">Support</string>
+    <string name="support_button">Support! ☕</string>
     <string name="help">Help</string>
     <string name="about">About</string>
     <string name="credits">Credits</string>
@@ -26,6 +28,8 @@
     <string name="again">Process another</string>
     <string name="detected_cpu">Detected: %1$s</string>
     <string name="default_mask_threshold" translatable="false">128</string>
+    <string name="choose_media_first">Choose an image or video first</string>
+    <string name="see_running_job">See running job</string>
     <string name="reading_phone_and_file">Reading the phone and the file…</string>
     <string name="cancelling">Cancelling…</string>
     <string name="progress_count">%1$s/%2$s</string>

@@ -36,6 +36,7 @@ class RunActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_run)
+        Insets.apply(findViewById(R.id.screen), findViewById(R.id.header))
         preview = findViewById(R.id.preview)
         compare = findViewById(R.id.compare)
         video = findViewById(R.id.video)

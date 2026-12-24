@@ -190,13 +190,6 @@ object ImageOps {
         return Triple(idx.toIntArray(), w.toFloatArray(), off)
     }
 
-    /** impro.resize: scale so the short side equals [size], keeping aspect ratio. */
-    fun resizeShort(img: Img, size: Int, interp: Interp = Interp.LINEAR): Img {
-        if (min(img.w, img.h) == size) return img
-        return if (img.w >= img.h) resize(img, max(1, (size.toDouble() * img.w / img.h).toInt()), size, interp)
-        else resize(img, size, max(1, (size.toDouble() * img.h / img.w).toInt()), interp)
-    }
-
     /** Pads [p] pixels on every side by mirroring (torch 'reflect' = cv2 BORDER_REFLECT_101). */
     fun reflectPad(img: Img, p: Int): Img {
         if (p <= 0) return img

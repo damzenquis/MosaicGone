@@ -17,7 +17,7 @@ object AutoTune {
         val perfCores: Int, val effCores: Int, val perfGHz: Double, val effGHz: Double,
         /** distinct performance and efficiency cores */
         val heterogeneous: Boolean,
-        val ramGB: Double, val heapMB: Long,
+        val heapMB: Long,
     ) {
         val cores get() = if (heterogeneous) perfCores + effCores else max(perfCores, effCores)
         /** AI speed relative to the reference phone (its 2 x 2.4 GHz performance cores) */

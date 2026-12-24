@@ -38,8 +38,8 @@
 
         <item name="android:textColorLink">@color/accent</item>
         <item name="android:windowBackground">@color/window_bg</item>
-        <item name="android:statusBarColor">@color/bars</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@color/tint</item>
+        <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">@color/bars</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- continues the header's colour behind the status bar (padded by Insets.kt) -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/tint">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/header_height"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="28dp"
+        android:text="@string/menu"
+        android:textColor="@color/on_tint"
+        android:textSize="20sp" />
+</FrameLayout>

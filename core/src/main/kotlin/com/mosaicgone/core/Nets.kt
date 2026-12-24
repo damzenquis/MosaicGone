@@ -41,9 +41,6 @@ class Net private constructor(private val session: OrtSession) : AutoCloseable {
         fun fromFile(path: String, threads: Int = 4) =
             Net(OrtEnvironment.getEnvironment().createSession(path, options(threads)))
 
-        fun fromBytes(bytes: ByteArray, threads: Int = 4) =
-            Net(OrtEnvironment.getEnvironment().createSession(bytes, options(threads)))
-
         /** [buffer] must be direct, e.g. a memory-mapped uncompressed APK asset. */
         fun fromBuffer(buffer: java.nio.ByteBuffer, threads: Int = 4) =
             Net(OrtEnvironment.getEnvironment().createSession(buffer, options(threads)))

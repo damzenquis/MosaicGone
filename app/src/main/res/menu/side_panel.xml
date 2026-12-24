@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/support" android:title="@string/support" />
+    <item android:id="@+id/help" android:title="@string/help" />
+    <item android:id="@+id/about" android:title="@string/about" />
+    <item android:id="@+id/credits" android:title="@string/credits" />
+    <item android:id="@+id/license" android:title="@string/license" />
+</menu>

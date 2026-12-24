@@ -11,10 +11,12 @@
     <color name="on_accent">#FFFFFF</color>
     <color name="warn">#B04A00</color>
     <color name="ok">#2F7D32</color>
+    <!-- header, status bar, big buttons and the small "…" / theme chips; light enough that the logo stands out on it -->
+    <color name="tint">#CFE6FA</color>
+    <color name="on_tint">#1D1D1D</color>
+    <color name="tint_line">#8FBBE0</color>
     <color name="bars">#DCDCDC</color>
-    <!-- the "…" / theme chips, big buttons, the command and log boxes, the thumbnail before it loads -->
-    <color name="chip_bg">#F6F6F6</color>
-    <color name="button_bg">#F3F3F3</color>
+    <!-- the command and log boxes, the thumbnail before it loads -->
     <color name="code_bg">#F6F6F6</color>
     <color name="code_ink">#444444</color>
     <color name="thumb_bg">#BBBBBB</color>

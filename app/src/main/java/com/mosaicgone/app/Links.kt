@@ -2,6 +2,7 @@ package com.mosaicgone.app
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.Spannable
@@ -15,6 +16,8 @@ import androidx.appcompat.app.AlertDialog
 
 /** The web links written in the app's texts (About, Credits, model descriptions), made tappable. */
 object Links {
+    const val KO_FI = "https://ko-fi.com/damzenquis"
+
     private val URL = Regex("""https?://[^\s()<>]+""")
 
     /** where each link is in [text]; a full stop or comma right after a link is not part of it */
@@ -53,6 +56,16 @@ object Links {
             if (e.action == MotionEvent.ACTION_UP) open(t, link.url)
             true
         }
+    }
+
+    /** opens [url] in the phone's default browser, even if another app has claimed the site's links */
+    fun openInBrowser(ctx: Context, url: String) {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        // the selector picks the app: one that opens any web address, which is a browser
+        val browser = Intent(view).apply {
+            selector = Intent(Intent.ACTION_VIEW, Uri.fromParts("http", "", null)).addCategory(Intent.CATEGORY_BROWSABLE)
+        }
+        runCatching { ctx.startActivity(browser) }.recoverCatching { ctx.startActivity(view) }
     }
 
     private fun open(v: TextView, url: String) {

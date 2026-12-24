@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -16,16 +18,24 @@ import android.text.TextWatcher
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.util.Size
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.GravityCompat
+import androidx.core.view.ViewCompat
+import androidx.drawerlayout.widget.DrawerLayout
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.mosaicgone.core.AutoTune
 import com.mosaicgone.core.Gif
 import com.mosaicgone.core.OptionError
@@ -34,6 +44,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.navigation.NavigationView
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -55,7 +66,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var modelText: TextView
     private lateinit var mode: MaterialAutoCompleteTextView
     private lateinit var fps: TextInputEditText
-    private lateinit var hint: TextView
+    private lateinit var drawer: DrawerLayout
+    private lateinit var runBtn: MaterialButton
     private lateinit var cmd: TextView
 
     // More options (same names as the command-line flags)
@@ -120,7 +132,9 @@ class MainActivity : AppCompatActivity() {
         modelText = findViewById(R.id.modelText)
         mode = findViewById(R.id.mode)
         fps = findViewById(R.id.fps)
-        hint = findViewById(R.id.hint)
+        drawer = findViewById(R.id.drawer)
+        runBtn = findViewById(R.id.runBtn)
+        Insets.apply(findViewById(R.id.screen), findViewById(R.id.header), findViewById<NavigationView>(R.id.sidePanel).getHeaderView(0))
 
         findViewById<TextView>(R.id.themeBtn).apply {
             val dark = Theme.isDark(this@MainActivity)
@@ -140,16 +154,19 @@ class MainActivity : AppCompatActivity() {
         findViewById<MaterialCheckBox>(R.id.moreCheck).setOnCheckedChangeListener { _, on ->
             findViewById<View>(R.id.morePanel).visibility = if (on) View.VISIBLE else View.GONE
         }
-        findViewById<MaterialButton>(R.id.runBtn).setOnClickListener { onRun() }
+        runBtn.setOnClickListener { onRun() }
         findViewById<MaterialButton>(R.id.autoBtn).setOnClickListener { autoSelect() }
-        findViewById<MaterialButton>(R.id.supportBtn).setOnClickListener { showSupport() }
-        findViewById<MaterialButton>(R.id.helpBtn).setOnClickListener { showHelp() }
-        findViewById<MaterialButton>(R.id.aboutBtn).setOnClickListener { showAbout() }
-        findViewById<MaterialButton>(R.id.creditsBtn).setOnClickListener { showCredits() }
-        findViewById<MaterialButton>(R.id.licenseBtn).setOnClickListener { showLicense() }
+        findViewById<View>(R.id.supportBtn).setOnClickListener { Links.openInBrowser(this, Links.KO_FI) }
+        setUpSidePanel()
+        fitScreen()
         mode.addTextChangedListener(watcher)
         fps.addTextChangedListener(watcher)
         refresh()
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                Jobs.status.collect { runBtn.setText(if (it is JobStatus.Running) R.string.see_running_job else R.string.run) }
+            }
+        }
         JobGuard.installCrashLog(this)
         // a fresh process with no job: if one was running when Android ended the app, say so (with its log)
         if (!Jobs.isBusy) lifecycleScope.launch {
@@ -157,6 +174,103 @@ class MainActivity : AppCompatActivity() {
             if (stopped != null) showInterrupted(stopped)
         }
     }
+
+    // ------------------------------------------------------------------ Side panel
+
+    /** Support, Help, About, Credits and License: opened with the header's menu button or a swipe from the right edge. */
+    private fun setUpSidePanel() {
+        findViewById<View>(R.id.menuBtn).setOnClickListener { drawer.openDrawer(GravityCompat.END) }
+        findViewById<NavigationView>(R.id.sidePanel).setNavigationItemSelectedListener { item ->
+            drawer.closeDrawer(GravityCompat.END)
+            when (item.itemId) {
+                R.id.support -> showSupport()
+                R.id.help -> showHelp()
+                R.id.about -> showAbout()
+                R.id.credits -> showCredits()
+                R.id.license -> showLicense()
+            }
+            false // these open a window; none stays selected
+        }
+        val back = object : OnBackPressedCallback(drawer.isDrawerOpen(GravityCompat.END)) {
+            override fun handleOnBackPressed() = drawer.closeDrawer(GravityCompat.END)
+        }
+        onBackPressedDispatcher.addCallback(this, back)
+        drawer.addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
+            override fun onDrawerOpened(v: View) { back.isEnabled = true }
+            override fun onDrawerClosed(v: View) { back.isEnabled = false }
+            override fun onDrawerStateChanged(state: Int) { panelDragged = state == DrawerLayout.STATE_DRAGGING }
+        })
+        // with gesture navigation a swipe from the very edge means Back: ask Android to leave the middle of the panel's
+        // edge to the app (it allows 200 dp per side); elsewhere the swipe can start just inside the edge (see below)
+        drawer.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
+            val x = if (isRtl()) 0 else r - l - dp(32)
+            val y = (b - t) / 2
+            ViewCompat.setSystemGestureExclusionRects(drawer, listOf(Rect(x, y - dp(100), x + dp(32), y + dp(100))))
+        }
+    }
+
+    private fun isRtl() = drawer.layoutDirection == View.LAYOUT_DIRECTION_RTL
+
+    /** the panel is already following the finger (DrawerLayout's own edge swipe) */
+    private var panelDragged = false
+    private var swipeStart: PointF? = null
+    private var swipeTaken = false
+
+    /** Opens the side panel on a sideways swipe that starts near its edge, but too far in for DrawerLayout to notice. */
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val fromEdge = if (isRtl()) e.x else drawer.width - e.x
+                swipeTaken = false
+                swipeStart = if (fromEdge <= dp(64) && !drawer.isDrawerVisible(GravityCompat.END)) PointF(e.x, e.y) else null
+            }
+            MotionEvent.ACTION_MOVE -> swipeStart?.let { s ->
+                val inward = if (isRtl()) e.x - s.x else s.x - e.x
+                val along = kotlin.math.abs(e.y - s.y)
+                if (panelDragged || along > dp(24) && along > inward) swipeStart = null
+                else if (inward > dp(32) && inward > 2 * along) {
+                    swipeStart = null
+                    swipeTaken = true
+                    // whatever was under the finger must not take this as a tap
+                    val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    drawer.openDrawer(GravityCompat.END)
+                }
+            }
+        }
+        return swipeTaken || super.dispatchTouchEvent(e)
+    }
+
+    /** Everything on one screen without scrolling (More Options aside); two halves side by side on a wide, low screen. */
+    private fun fitScreen() {
+        val content = findViewById<LinearLayout>(R.id.content)
+        val halves = listOf<LinearLayout>(findViewById(R.id.chooseHalf), findViewById(R.id.runHalf))
+        val wide = resources.configuration.let { it.screenWidthDp > it.screenHeightDp && it.screenWidthDp >= 480 }
+        if (wide) {
+            content.orientation = LinearLayout.HORIZONTAL
+            halves.forEachIndexed { i, h ->
+                h.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(20) }
+            }
+        }
+        val moreRow = findViewById<LinearLayout>(R.id.moreRow)
+        val support = findViewById<View>(R.id.supportBtn)
+        if (wide) {
+            // no room below Run! on a phone held sideways: Support! goes to the right of More Options
+            halves[1].removeView(support)
+            findViewById<View>(R.id.moreCheck).layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            moreRow.addView(support)
+        }
+        val stack = listOfNotNull<View>(
+            if (wide) null else findViewById(R.id.modeRow), findViewById(R.id.autoBtn), moreRow, findViewById(R.id.sharpTip),
+            runBtn, if (wide) null else support,
+        )
+        ScreenFit(
+            findViewById(R.id.scroll), halves, wide, stack, moreRow, findViewById(R.id.morePanel),
+        ) { listOf(mediaText.text.toString(), mediaThumb.visibility, modelText.text.toString()) }
+    }
+
+    private fun toast(text: CharSequence) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private fun showInterrupted(s: JobGuard.Interrupted) {
         MaterialAlertDialogBuilder(this)
@@ -230,7 +344,7 @@ class MainActivity : AppCompatActivity() {
                 mediaThumb.visibility = View.GONE
                 mediaText.setText(R.string.pick_media)
                 refresh()
-                hint.text = getString(R.string.cannot_read_file, it.message ?: it.javaClass.simpleName)
+                toast(getString(R.string.cannot_read_file, it.message ?: it.javaClass.simpleName))
                 return@launch
             }
             val (video, name) = info.getOrThrow()
@@ -248,7 +362,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** what to say when Run / Auto-Select need a file that is not there (yet) */
-    private fun noMediaHint() = if (loadingUri != null) getString(R.string.reading_file) else "Choose an image or video first"
+    private fun noMediaHint() = getString(if (loadingUri != null) R.string.reading_file else R.string.choose_media_first)
 
     // lint (PrivateResource): mtrl_alert_select_dialog_item is Material's own list row, used so the rows look exactly like
     // setItems() while a link in a description stays tappable; Material is pinned (1.12.0), so recheck this on an upgrade
@@ -477,12 +591,6 @@ class MainActivity : AppCompatActivity() {
         } catch (e: OptionError) {
             "⚠ ${e.message}"
         }
-        hint.text = when {
-            Jobs.isBusy -> "A job is running. Tap Run! to see it."
-            mediaUri == null -> noMediaHint()
-            modelName == null -> "Choose a model"
-            else -> ""
-        }
     }
 
     // ------------------------------------------------------------------ Run
@@ -492,7 +600,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, RunActivity::class.java))
             return
         }
-        if (mediaUri == null) { hint.text = noMediaHint(); return }
+        if (mediaUri == null) { toast(noMediaHint()); return }
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             !prefs.getBoolean("asked_notifications", false)
@@ -561,7 +669,6 @@ class MainActivity : AppCompatActivity() {
             putString("denoise", oDenoise.text.toString())
             for ((k, et) in textFields()) putString(k, et.text.toString())
             for ((k, cb) in checkBoxes()) putBoolean(k, cb.isChecked)
-            putInt("prefs_version", 6)
         }.apply()
     }
 
@@ -569,11 +676,10 @@ class MainActivity : AppCompatActivity() {
         prefs.getString("mode", null)?.takeIf { it in MODES }?.let { mode.setText(it, false) }
         prefs.getString("fps", null)?.let { fps.setText(it) }
         // the model is never remembered: every job starts with "Choose a model"
-        prefs.edit().remove("model").apply()
         prefs.getString("sr_model", null)?.takeIf { it in Options.SR_MODELS }?.let { oSrModel.setText(it, false) }
         prefs.getString("denoise", null)?.takeIf { it in DENOISE_ITEMS }?.let { oDenoise.setText(it, false) }
         for ((k, et) in textFields()) prefs.getString(k, null)?.let { et.setText(it) }
-        // an earlier v0.1 build saved "auto" here
+        // left blank or not a number
         if (oMaskThreshold.text.toString().trim().toIntOrNull() == null) oMaskThreshold.setText(R.string.default_mask_threshold)
         oEnhancePatch.isChecked = prefs.getBoolean("enhance_patch", false)
         oNoFeather.isChecked = prefs.getBoolean("no_feather", false)
@@ -601,7 +707,7 @@ class MainActivity : AppCompatActivity() {
     /** Reads this phone, the chosen file, model and FPS, then fills More Options (see [AutoTune]) and says why. */
     private fun autoSelect() {
         val uri = mediaUri
-        if (uri == null) { hint.text = noMediaHint(); return }
+        if (uri == null) { toast(noMediaHint()); return }
         val current = try {
             // no model picked yet: tune for the restorer (the one the estimate mentions)
             buildOptions().let { if (it.modelName.isEmpty()) it.copy(modelName = Options.RESTORER) else it }
@@ -609,10 +715,9 @@ class MainActivity : AppCompatActivity() {
             MaterialAlertDialogBuilder(this).setTitle("Please check the options").setMessage(e.message).setPositiveButton("OK", null).show()
             return
         }
-        hint.setText(R.string.reading_phone_and_file)
+        toast(getString(R.string.reading_phone_and_file))
         lifecycleScope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { AutoTune.choose(deviceSpec(), mediaSpec(uri), current) } }
-            hint.text = ""
             r.onFailure {
                 MaterialAlertDialogBuilder(this@MainActivity).setTitle("Auto-Select Options").setMessage("Could not read the file: ${it.message}").setPositiveButton("OK", null).show()
             }
@@ -635,12 +740,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun deviceSpec(): AutoTune.Device {
         val topo = CpuTopology.current
-        val am = getSystemService(android.app.ActivityManager::class.java)
-        val mem = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         fun ghz(cs: List<Int>) = cs.mapNotNull { topo.maxKHz[it] }.maxOrNull()?.div(1e6) ?: 2.0
         return AutoTune.Device(
             perfCores = topo.perf.size, effCores = topo.eff.size, perfGHz = ghz(topo.perf), effGHz = ghz(topo.eff),
-            heterogeneous = topo.heterogeneous, ramGB = mem.totalMem / 1e9, heapMB = Runtime.getRuntime().maxMemory() shr 20,
+            heterogeneous = topo.heterogeneous, heapMB = Runtime.getRuntime().maxMemory() shr 20,
         )
     }
 
@@ -759,7 +862,7 @@ class MainActivity : AppCompatActivity() {
             "Support",
             "• View the Source Code of this app at GitHub: https://github.com/damzenquis/MosaicGone\n\n" +
                 "• View my projects at GitHub: https://github.com/damzenquis\n\n" +
-                "• Buy me a coffee and drop an idea while you're at it: https://ko-fi.com/damzenquis",
+                "• Buy me a coffee and drop an idea while you're at it: ${Links.KO_FI}",
         )
     }
 

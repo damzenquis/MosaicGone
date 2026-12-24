@@ -98,7 +98,9 @@ object JobGuard {
             if (crash != null) append("\n$crash\n")
         }
         val name = job.substringBeforeLast('.').ifEmpty { "job" } + "_stopped_log.txt"
-        val saved = runCatching { Media.saveText(ctx, log, name); "Download/MosaicGone/$name" }.getOrNull()
+        val saved = runCatching {
+            "${Media.LOG_DIR}/${Media.savedName(ctx, Media.saveText(ctx, log, name), name)}"
+        }.getOrNull()
         crashFile(ctx).delete()
         jobEnded(ctx)
         return Interrupted(job, reason, saved)
