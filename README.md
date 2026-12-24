@@ -129,7 +129,11 @@ What changed in each version is listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
-To be announced.
+### 0.7.0: Never lose a job
+- [ ] Long videos are saved as they go, and can be resumed after a crash, a restart or Android's time limit
+- [ ] Pause a job and continue later
+- [ ] Cancel lets you keep what's already done
+- [ ] Free-space check before a job starts
 
 ## Responsible use
 
