@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/damzenquis/MosaicGone/releases/latest"><b>Download the latest APK</b></a>
-  · Version 0.6.0 · Android 10 or newer · License: AGPL-3.0
+  · Version 0.6.1 · Android 10 or newer · License: AGPL-3.0
 </p>
 
 <p align="center">

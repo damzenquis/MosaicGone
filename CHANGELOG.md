@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 What is planned next is in the README's [Roadmap](README.md#roadmap).
 
+## [0.6.1] - 2026-12-24
+
+### Fixed
+- **A video job could fail at the very end and save nothing** if another app took the phone's video encoder while it
+  ran. The job carried on with a new encoder, but the two halves could not be joined. They are now joined correctly
+  into one complete video with its sound.
+- **If the halves cannot be joined,** for example because the phone continued with a different encoder, they are saved
+  as separate videos, and the result screen says so.
+- **An encoder lost at the very start or end of a video** no longer causes a failed job or missing last frames.
+- **A full phone is now reported as a full phone.** Before, the app said the video encoder was lost.
+- Temporary videos left behind by a failed or interrupted job are now deleted.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

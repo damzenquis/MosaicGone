@@ -1,6 +1,6 @@
 # Building the MosaicGone APK
 
-These are the steps used to build MosaicGone's releases (up to v0.6.0) on Windows 11. Other systems should work the same way with
+These are the steps used to build MosaicGone's releases (up to v0.6.1) on Windows 11. Other systems should work the same way with
 `./gradlew` instead of `gradlew.bat`, but have not been tried.
 
 ## What you need
