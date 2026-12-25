@@ -136,6 +136,15 @@ What changed in each version is listed in [CHANGELOG.md](CHANGELOG.md).
 - [ ] Free-space check before a job starts
 - [ ] A resumed video is cleaned the same way as if the job had never stopped
 
+### 0.8.0: Every mosaic, every shot, less waiting
+- [ ] Separate mosaics in one picture are each restored, even when they are far apart
+- [ ] Very wide or tall mosaics are restored from end to end
+- [ ] Scene cuts are detected, so one shot no longer affects the next
+- [ ] Preview a few seconds before starting a long job
+- [ ] Better time estimates, shown before every video job
+- [ ] Faster restoration, where tests on real phones show the picture stays as good
+- [ ] Warning before a job that may pass Android's time limit, and a reminder before the limit is reached
+
 ## Responsible use
 
 MosaicGone is for restoring images and video you own or are licensed to process, and for research on image restoration
