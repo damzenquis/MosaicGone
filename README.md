@@ -134,6 +134,7 @@ What changed in each version is listed in [CHANGELOG.md](CHANGELOG.md).
 - [ ] Pause a job and continue later
 - [ ] Cancel lets you keep what's already done
 - [ ] Free-space check before a job starts
+- [ ] Warning before a job that may pass Android's time limit, and a reminder before the limit is reached
 
 ## Responsible use
 
