@@ -37,7 +37,7 @@
   long a video will take.
 - **More Options:** detection threshold, smoothing, start time and duration, size, threads and more, each explained in
   the app. By default the largest mosaic in each frame is restored; one option treats every mosaic in the frame as a
-  single area, which works best when they are close together.
+  single area. Use it only when they are close together: mosaics that are far apart can both be missed.
 - **Optional sharpening:** Real-ESRGAN can sharpen the restored area only, never the rest of the picture.
 - **Keeps the source's quality:**
   - Videos keep their audio, bitrate and colour standard, and HEVC stays HEVC where the phone allows it.
