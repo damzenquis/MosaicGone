@@ -368,7 +368,8 @@ class JobRunner(
             decoderLogged = true
             VideoFrameSource(ctx, req.media, info, outW, outH, startUs, endUs, opt.fps, pts, timing, progress::log, colorPool, announce)
         }
-        val tmp = File(ctx.cacheDir, "mosaicgone_out.mp4").apply { delete() }
+        clearTemp()
+        val tmp = File(ctx.cacheDir, "$TEMP_NAME.mp4")
         val sink = VideoFrameSink(ctx, tmp, outFps, pts, if (info.hasAudio) req.media else null, startUs, endUs, progress::log, timing, info, colorPool)
         try {
             try {
@@ -394,11 +395,20 @@ class JobRunner(
             }
             framesOut = sink.writtenCount
             progress.step("Saving")
-            return saveVideos(sink.outputs, "${baseName()}_${suffix()}")
+            return saveVideos(sink.outputs, "${baseName()}_${suffix()}").also {
+                val n = sink.outputs.size
+                if (n > 1) warning = listOfNotNull(
+                    warning, "The video encoder was interrupted and the pieces could not be joined, so the video was saved as $n files (the others end in _part2 and so on).",
+                ).joinToString("\n")
+            }
         } finally {
-            tmp.delete()
-            sink.outputs.forEach { it.delete() }
+            clearTemp()
         }
+    }
+
+    /** Removes the job's temporary videos, and any an earlier job left behind (one job runs at a time). */
+    private fun clearTemp() {
+        ctx.cacheDir.listFiles { f -> f.name.startsWith(TEMP_NAME) }?.forEach { it.delete() }
     }
 
     /** Saves the result file(s) to Movies/MosaicGone; returns the first one. */
@@ -412,5 +422,9 @@ class JobRunner(
             if (i > 0) progress.log("   also saved $savedAs")
         }
         return first ?: throw IllegalStateException("No frames were produced.")
+    }
+
+    private companion object {
+        const val TEMP_NAME = "mosaicgone_out"
     }
 }

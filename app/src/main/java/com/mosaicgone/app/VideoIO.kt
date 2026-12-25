@@ -510,7 +510,10 @@ class VideoFrameSink(
     private var codecFormat: MediaFormat? = null
     private var muxer: MediaMuxer? = null
     private var partFile = file
-    private val parts = ArrayList<File>()
+    /** a finished part and the result time of its first frame */
+    private class Part(val file: File, val firstUs: Long)
+    private val parts = ArrayList<Part>()
+    private var partFirstUs = 0L
     private var videoTrack = -1
     private var audioTrack = -1
     private var started = false
@@ -531,6 +534,7 @@ class VideoFrameSink(
     private var lastWrittenUs = -1L
     private var recoveries = 0
     private var closed = false
+    private var storageFull = false
 
     /** files with the result: one normally; several only if parts could not be joined */
     val outputs = ArrayList<File>()
@@ -742,6 +746,9 @@ class VideoFrameSink(
         return a
     }
 
+    // lint (UsableSpace) suggests getAllocatableBytes(), which counts space Android could free by clearing caches; what
+    // matters after a failed write is the space that was really there
+    @SuppressLint("UsableSpace")
     private fun drain(endOfStream: Boolean) {
         val c = codec ?: return
         while (true) {
@@ -754,7 +761,15 @@ class VideoFrameSink(
                     if (bi.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) bi.size = 0
                     if (bi.size > 0 && started) {
                         buf.position(bi.offset); buf.limit(bi.offset + bi.size)
-                        muxer!!.writeSampleData(videoTrack, buf, bi)
+                        if (written == 0) partFirstUs = bi.presentationTimeUs
+                        try {
+                            muxer!!.writeSampleData(videoTrack, buf, bi)
+                        } catch (e: IllegalStateException) {
+                            // a full phone fails the same way as a lost encoder, but another encoder cannot help
+                            if ((file.parentFile?.usableSpace ?: Long.MAX_VALUE) > STORAGE_FULL_BYTES) throw e
+                            storageFull = true
+                            throw IOException("The phone's storage is full. Free some space and run the job again.", e)
+                        }
                         written++
                         totalWritten++
                         inFlight.remove(bi.presentationTimeUs)
@@ -827,10 +842,11 @@ class VideoFrameSink(
             copyAudio(m, audioDoneUs, to)
             audioDoneUs = to
         }
-        try { if (started) m.stop() } catch (_: Exception) {}
+        var closedWell = true
+        try { if (started) m.stop() } catch (_: Exception) { closedWell = false }
         m.release()
         started = false
-        if (ok) {
+        if (ok && (closedWell || !storageFull)) {
             // the first part was written to the final name; keep it aside so the joined file can take that name
             if (partFile == file) {
                 val p0 = File(file.path + ".part0")
@@ -838,7 +854,7 @@ class VideoFrameSink(
                 if (!file.renameTo(p0)) throw IOException("Could not keep the first part of the video")
                 partFile = p0
             }
-            parts.add(partFile)
+            parts.add(Part(partFile, partFirstUs))
         } else partFile.delete()
     }
 
@@ -850,87 +866,143 @@ class VideoFrameSink(
     override fun close() {
         if (closed) return
         closed = true
-        val c = codec
-        if (c != null) {
+        var lost: IOException? = null
+        while (codec != null) {
             try {
+                val c = codec!!
                 var inIdx: Int
                 do { inIdx = c.dequeueInputBuffer(10_000); if (inIdx < 0) drain(false) } while (inIdx < 0)
                 c.queueInputBuffer(inIdx, 0, 0, lastPts + 1, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 drain(true)
+                break
             } catch (e: IllegalStateException) {
-                log("   encoder lost while finishing (${e.message?.take(80)}); keeping what was written")
-            } finally {
-                try { c.stop() } catch (_: Exception) {}
-                c.release()
-                codec = null
+                if (inFlight.isEmpty()) break // every frame is already in the file
+                // lost with the last frames still inside: send them again, as during the job
+                try { recoverEncoder(e) } catch (x: IOException) { if (inFlight.isNotEmpty()) lost = x; break }
+            } catch (e: IOException) {
+                lost = e
+                break
             }
+        }
+        if (lost != null) log("   the end of the video could not be written (${lost.message?.take(80)}); keeping what was written")
+        codec?.let { c ->
+            try { c.stop() } catch (_: Exception) {}
+            c.release()
+            codec = null
         }
         if (parts.isEmpty()) {
             // the normal case: one part, written to the final name; add the audio and close it
+            var closedWell = true
             muxer?.let { m ->
                 if (started && written > 0) copyAudio(m, 0, lastWrittenUs + (1e6 / fps).toLong())
-                try { if (started) m.stop() } catch (_: Exception) {}
+                try { if (started) m.stop() } catch (_: Exception) { closedWell = false }
                 m.release()
             }
             muxer = null
-            if (written > 0) outputs.add(file)
-            return
+            if (written > 0 && (closedWell || !storageFull)) outputs.add(underFinalName(partFile))
+        } else {
+            finishPart()
+            join()
         }
-        finishPart()
-        join()
+        // frames are missing: the caller must not report a complete video (what was written is in [outputs])
+        lost?.let { throw it }
     }
 
-    /** Joins the parts into [file]; if their streams differ (a different encoder took over), keeps them as separate files. */
+    /** The only file: it gets the final name (an encoder lost before its first output leaves the video in ".part0"). */
+    private fun underFinalName(f: File): File {
+        if (f == file) return file
+        file.delete()
+        return if (f.renameTo(file)) file else f
+    }
+
+    /** Joins the parts into [file]; if that is not possible (a different encoder took over), keeps them as separate files. */
     private fun join() {
-        val formats = parts.map { p -> MediaExtractor().apply { setDataSource(p.path) }.useExtractor { ex -> ex.findTrack("video/")?.let { ex.getTrackFormat(it) } } }
-        fun csd(f: MediaFormat?, k: String) = f?.takeIf { it.containsKey(k) }?.getByteBuffer(k)?.let { b -> ByteArray(b.remaining()).also { b.duplicate().get(it) } }
-        val same = formats.all { f -> csd(f, "csd-0").contentEquals(csd(formats[0], "csd-0")) && csd(f, "csd-1").contentEquals(csd(formats[0], "csd-1")) }
-        if (!same) {
-            log("   the parts use different encoder settings and cannot be joined; saving them as separate files")
-            parts.forEachIndexed { i, p ->
-                val dst = if (i == 0) file else File(file.path.removeSuffix(".mp4") + "_part${i + 1}.mp4")
-                dst.delete(); p.renameTo(dst); outputs.add(dst)
-            }
+        if (parts.size == 1) {
+            outputs.add(underFinalName(parts[0].file))
             return
         }
+        try {
+            if (joinParts()) {
+                parts.forEach { it.file.delete() }
+                outputs.add(file)
+                log("   joined ${parts.size} parts into one video")
+                return
+            }
+            log("   the parts use different encoder settings and cannot be joined; saving them as separate files")
+        } catch (e: Exception) {
+            // every part is a finished video: never lose them because of the joining
+            log("   the parts could not be joined ($e); saving them as separate files")
+        }
+        file.delete()
+        parts.forEachIndexed { i, p ->
+            val dst = if (i == 0) file else File(file.path.removeSuffix(".mp4") + "_part${i + 1}.mp4")
+            dst.delete()
+            outputs.add(if (p.file.renameTo(dst)) dst else p.file)
+        }
+    }
+
+    /** False when the parts' streams differ. Throws if the joined file is not complete. */
+    private fun joinParts(): Boolean {
+        val formats = parts.map { p -> MediaExtractor().apply { setDataSource(p.file.path) }.useExtractor { ex -> ex.findTrack("video/")?.let { ex.getTrackFormat(it) } } }
+        fun csd(f: MediaFormat?, k: String) = f?.takeIf { it.containsKey(k) }?.getByteBuffer(k)?.let { b -> ByteArray(b.remaining()).also { b.duplicate().get(it) } }
+        val same = formats.all { f -> csd(f, "csd-0").contentEquals(csd(formats[0], "csd-0")) && csd(f, "csd-1").contentEquals(csd(formats[0], "csd-1")) }
+        if (!same) return false
         val out = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        val tracks = HashMap<String, Int>()
-        MediaExtractor().apply { setDataSource(parts[0].path) }.useExtractor { ex ->
-            for (i in 0 until ex.trackCount) {
-                val f = ex.getTrackFormat(i)
-                val kind = f.getString(MediaFormat.KEY_MIME)!!.substringBefore('/')
-                tracks[kind] = out.addTrack(f)
-            }
-        }
-        out.start()
-        val buf = ByteBuffer.allocateDirect(4 shl 20)
-        val info = MediaCodec.BufferInfo()
-        for (p in parts) {
-            MediaExtractor().apply { setDataSource(p.path) }.useExtractor { ex ->
-                val map = HashMap<Int, Int>()
+        try {
+            val tracks = HashMap<String, Int>()
+            MediaExtractor().apply { setDataSource(parts[0].file.path) }.useExtractor { ex ->
                 for (i in 0 until ex.trackCount) {
-                    val kind = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)!!.substringBefore('/')
-                    tracks[kind]?.let { map[i] = it; ex.selectTrack(i) }
-                }
-                while (true) {
-                    val n = ex.readSampleData(buf, 0)
-                    if (n < 0) break
-                    val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                    info.set(0, n, ex.sampleTime, flags)
-                    map[ex.sampleTrackIndex]?.let { out.writeSampleData(it, buf, info) }
-                    ex.advance()
+                    val f = ex.getTrackFormat(i)
+                    val kind = f.getString(MediaFormat.KEY_MIME)!!.substringBefore('/')
+                    tracks[kind] = out.addTrack(f)
                 }
             }
+            out.start()
+            var buf = ByteBuffer.allocateDirect(4 shl 20)
+            val info = MediaCodec.BufferInfo()
+            var videoSamples = 0
+            for (p in parts) {
+                MediaExtractor().apply { setDataSource(p.file.path) }.useExtractor { ex ->
+                    // Android starts every file's clock at zero: this is what to add to get back to the video's own time
+                    val shift = ex.findTrack("video/")!!.let { v ->
+                        ex.selectTrack(v)
+                        val first = ex.sampleTime
+                        ex.unselectTrack(v)
+                        p.firstUs - first
+                    }
+                    val map = HashMap<Int, Int>()
+                    for (i in 0 until ex.trackCount) {
+                        val kind = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)!!.substringBefore('/')
+                        tracks[kind]?.let { map[i] = it; ex.selectTrack(i) }
+                    }
+                    ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                    while (true) {
+                        val size = ex.sampleSize
+                        if (size > buf.capacity()) buf = ByteBuffer.allocateDirect(size.toInt())
+                        val n = ex.readSampleData(buf, 0)
+                        if (n < 0) break
+                        val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                        info.set(0, n, ex.sampleTime + shift, flags)
+                        map[ex.sampleTrackIndex]?.let {
+                            out.writeSampleData(it, buf, info)
+                            if (it == tracks["video"]) videoSamples++
+                        }
+                        ex.advance()
+                    }
+                }
+            }
+            out.stop()
+            if (videoSamples != totalWritten) throw IOException("$videoSamples of $totalWritten frames")
+        } finally {
+            out.release()
         }
-        out.stop()
-        out.release()
-        parts.forEach { it.delete() }
-        outputs.add(file)
-        log("   joined ${parts.size} parts into one video")
+        return true
     }
 
     private companion object {
         const val MAX_RECOVERIES = 10
+        /** less than this left: a failed write means the storage is full */
+        const val STORAGE_FULL_BYTES = 16L shl 20
     }
 }
 
