@@ -12,14 +12,19 @@
 
 <p align="center">
   <a href="https://github.com/damzenquis/MosaicGone/releases/latest"><b>Download the latest APK</b></a>
-  · Version 0.6.1 · Android 10 or newer · License: AGPL-3.0
+  · Version 0.7.0 · Android 10 or newer · License: AGPL-3.0
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/main-light.png" alt="Main screen with a photo and a model chosen, light theme" width="190">
-  <img src="docs/screenshots/more-options-light.png" alt="More Options, with each setting explained, light theme" width="190">
-  <img src="docs/screenshots/before-after-dark.png" alt="Before and after comparison of a restored picture, dark theme" width="190">
-  <img src="docs/screenshots/main-dark.png" alt="Main screen, dark theme" width="190">
+  <img src="docs/screenshots/start-light.png" alt="Start screen, light theme" width="240">
+  <img src="docs/screenshots/settings-light.png" alt="A video with the settings chosen for it, light theme" width="240">
+  <img src="docs/screenshots/fine-tune-light.png" alt="Fine-tune, with each setting explained, light theme" width="240">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/cleaning-dark.png" alt="A video being cleaned, with Stop and Pause, dark theme" width="240">
+  <img src="docs/screenshots/unfinished-dark.png" alt="Start screen with an unfinished video to resume, dark theme" width="240">
+  <img src="docs/screenshots/before-after-dark.png" alt="Before and after comparison of a restored picture, dark theme" width="240">
 </p>
 
 > **Please use it responsibly.** Results are plausible reconstructions, not the original image. See
@@ -33,21 +38,23 @@
   - **Lada BasicVSR++ generic v1.2:** the original full-size Lada model, about 2× slower on phones.
 - **Steady video:** frames are restored 16 at a time, looking backwards and forwards, to keep the restored area from
   flickering.
-- **Auto-Select Options:** reads your phone and your file, picks the settings, explains each choice, and estimates how
-  long a video will take.
-- **More Options:** detection threshold, smoothing, start time and duration, size, threads and more, each explained in
-  the app. By default the largest mosaic in each frame is restored; one option treats every mosaic in the frame as a
-  single area. Use it only when they are close together: mosaics that are far apart can both be missed.
+- **Never lose a job:** long videos are saved as they go. Pause and continue later, or resume after a crash, a restart or
+  Android's time limit. Stopping lets you keep the part that is done.
+- **Three steps:** choose a file, check the settings, run. The settings are chosen for your phone and your file, each
+  choice is explained, and you see how long a video can take at most.
+- **Fine-tune:** frame rate, detection threshold, smoothing, start time and duration, size, threads and more, each
+  explained in the app. By default the largest mosaic in each frame is restored; one option treats every mosaic in the
+  frame as a single area. Use it only when they are close together: mosaics that are far apart can both be missed.
 - **Optional sharpening:** Real-ESRGAN can sharpen the restored area only, never the rest of the picture.
 - **Keeps the source's quality:**
   - Videos keep their audio, bitrate and colour standard, and HEVC stays HEVC where the phone allows it.
   - Photos keep their colour profile and format (HEIC is saved as JPEG).
   - GIFs keep their palettes, timing and size.
 - **10-bit and HDR video:** read at full precision and converted to standard (SDR) colour.
-- **Before and after:** drag to compare a restored photo or GIF with the original.
-- **Runs in the background:** jobs continue with the screen off, with progress in the notification. If Android stops the
-  app, the next start tells you why and saves the log.
-- **Detailed logs:** timing for each step, which parts of a video were restored, and why others were not.
+- **Before and after:** drag to compare the result with the original.
+- **Runs in the background:** jobs continue with the screen off. The notification shows the progress and has Pause,
+  Resume and Cancel. If Android stops the app, the next start tells you why.
+- **Detailed logs:** one file per job, with timing for each step, which parts of a video were restored, and why others were not.
 - **Light and dark themes.**
 - **Private by design:** the app does not request the internet permission. Everything runs on the phone.
 
@@ -62,9 +69,8 @@ Requirements: Android 10 (API 29) or newer, on a 64-bit or 32-bit ARM phone. Upd
 ## Use
 
 1. Choose a photo, GIF or video.
-2. Choose a model.
-3. Optional: tap **Auto-Select Options**, or open **More Options**.
-4. Tap **Run!**.
+2. Check the settings: **Fast** or **Detailed**, and anything else under **Fine-tune**.
+3. Tap **Run**.
 
 | Result | Saved in |
 |---|---|
@@ -72,8 +78,7 @@ Requirements: Android 10 (API 29) or newer, on a 64-bit or 32-bit ARM phone. Upd
 | Videos | `Movies/MosaicGone` |
 | Logs | `Download/MosaicGone` |
 
-Video is slow: expect a second or more per frame, depending on the phone. Try a short part first with **Start time** and
-**Duration**.
+Video is slow: expect a second or more per frame, depending on the phone. Try a short part first with **Part to clean**.
 
 **Video formats:** MP4, MOV, 3GP, MKV, WebM and MPEG-TS, with H.264, HEVC, VP8/VP9, or AV1 where the phone can decode it.
 Convert AVI, WMV and FLV first.
@@ -114,7 +119,7 @@ The engine tests run the real models on a PC, using sample images and a syntheti
 ```
 app/                       The Android app: screens, background service, video and photo input and output
   src/main/assets/models/  The nine ONNX model files
-core/                      The engine in plain Kotlin: finding, restoring, sharpening, Auto-Select, and tests
+core/                      The engine in plain Kotlin: finding, restoring, sharpening, automatic settings, and tests
 model-development/         Model definitions, training, checking and export scripts
 Releases/                  Original checkpoints for the AGPL-3.0 models
 tools/                     Real-ESRGAN conversion and test clip scripts
@@ -128,13 +133,6 @@ third_party_licenses/      License texts of everything MosaicGone includes
 What changed in each version is listed in [CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
-
-### 0.7.0: Never lose a job
-- [ ] Long videos are saved as they go, and can be resumed after a crash, a restart or Android's time limit
-- [ ] Pause a job and continue later
-- [ ] Cancel lets you keep what's already done
-- [ ] Free-space check before a job starts
-- [ ] A resumed video is cleaned the same way as if the job had never stopped
 
 ### 0.8.0: Every mosaic, every shot, less waiting
 - [ ] Separate mosaics in one picture are each restored, even when they are far apart
