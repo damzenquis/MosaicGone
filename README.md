@@ -16,15 +16,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/start-light.png" alt="Start screen, light theme" width="240">
-  <img src="docs/screenshots/settings-light.png" alt="A video with the settings chosen for it, light theme" width="240">
-  <img src="docs/screenshots/fine-tune-light.png" alt="Fine-tune, with each setting explained, light theme" width="240">
-</p>
-
-<p align="center">
-  <img src="docs/screenshots/cleaning-dark.png" alt="A video being cleaned, with Stop and Pause, dark theme" width="240">
-  <img src="docs/screenshots/unfinished-dark.png" alt="Start screen with an unfinished video to resume, dark theme" width="240">
-  <img src="docs/screenshots/before-after-dark.png" alt="Before and after comparison of a restored picture, dark theme" width="240">
+  <img src="docs/screenshots/start-light.png" alt="Start screen, light theme" width="190">
+  <img src="docs/screenshots/settings-light.png" alt="A video with the settings chosen for it, light theme" width="190">
+  <img src="docs/screenshots/fine-tune-light.png" alt="Fine-tune, with each setting explained, light theme" width="190">
+  <img src="docs/screenshots/unfinished-dark.png" alt="Start screen with an unfinished video to resume, dark theme" width="190">
 </p>
 
 > **Please use it responsibly.** Results are plausible reconstructions, not the original image. See
