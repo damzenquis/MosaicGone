@@ -16,6 +16,8 @@ interface Progress {
     fun step(text: String) {}
     fun progress(done: Int, total: Int) {}
     fun preview(img: Img) {}
+    /** a frame that was just cleaned, with the original it was made from */
+    fun preview(before: Img, after: Img) = preview(after)
     fun log(msg: String) {}
     /** one-line device state (thermal, clocks, battery) for the log; empty if unknown */
     fun status(): String = ""
@@ -29,6 +31,8 @@ interface FrameSource : AutoCloseable {
     /** best guess before decoding, for the progress bar */
     val estimatedFrames: Int
     fun next(): Img?
+    /** Passes over the next frame; false at the end. Cheaper than [next] where a source can leave out the conversion. */
+    fun skip(): Boolean = next() != null
 }
 
 interface FrameSink : AutoCloseable {
@@ -45,6 +49,10 @@ class PackedImages : AbstractList<Img>() {
     override val size get() = items.size
 
     fun add(m: Img) = synchronized(items) { items.add(Item(m.w, m.h, m.c, pack(m.data))) }
+
+    /** The packed form of an image, for saving it and putting it back (see [VideoCheckpoint]). */
+    fun packed(index: Int): ByteArray = synchronized(items) { items[index].z }
+    fun addPacked(w: Int, h: Int, z: ByteArray) = synchronized(items) { items.add(Item(w, h, 1, z)) }
 
     override fun get(index: Int): Img {
         val item = synchronized(items) { items[index] }
@@ -71,6 +79,26 @@ class PackedImages : AbstractList<Img>() {
             inf.end()
         }
     }
+}
+
+/** What detection found in one frame: the square (centre, half-size, processed pixels) and the packed mask. */
+class Found(val x: Int, val y: Int, val size: Int, val maskW: Int, val maskH: Int, val mask: ByteArray)
+
+/**
+ * The finished work of a video job that can be stopped and continued: detection per frame, and how many frames are
+ * safely written. The AI repeats itself exactly, so a continued job restores the same picture as an uninterrupted one.
+ */
+interface VideoCheckpoint {
+    /** saved detection, from frame 0 */
+    val found: List<Found>
+    /** size of the processed frames and true once every frame was searched */
+    val frameW: Int
+    val frameH: Int
+    val searched: Boolean
+    /** frames 0 until this are finished and must not be written again */
+    val written: Int
+    fun found(f: Found, frameW: Int, frameH: Int)
+    fun searched()
 }
 
 /**
@@ -117,12 +145,12 @@ class Pipeline(
     }
 
     /** Frame counter for the writer stage: progress bar, heartbeat, and a rate line every 10%. */
-    private inner class Counter(private val total: Int) {
-        var done = 0
+    private inner class Counter(private val total: Int, private val from: Int = 0) {
+        var done = from
             private set
         private val start = System.nanoTime()
         private var markTime = start
-        private var markDone = 0
+        private var markDone = from
         private val stride = max(1, total / 10)
 
         fun tick() {
@@ -131,7 +159,7 @@ class Pipeline(
             if (done % 25 == 0) progress.heartbeat()
             if (done % stride == 0 && done < total) {
                 val now = System.nanoTime()
-                val avg = (now - start) / 1e6 / done
+                val avg = (now - start) / 1e6 / (done - from)
                 val recent = (now - markTime) / 1e6 / (done - markDone)
                 val st = progress.status().let { if (it.isEmpty()) "" else " · $it" }
                 progress.log(String.format(Locale.US, "   %d/%d · %.0f ms/frame avg · last %d: %.0f ms/frame%s", done, total, avg, done - markDone, recent, st))
@@ -283,9 +311,9 @@ class Pipeline(
     private class Seg(val w: Int, val h: Int, val t: Net.Tensor)
 
     /** Pass 1: read -> segment -> [onResult] (in frame order, writer thread). Returns the frame count. */
-    private fun segmentPass(open: () -> FrameSource, net: MaskNet, onResult: (w: Int, h: Int, seg: Img) -> Img): Int {
+    private fun segmentPass(open: () -> FrameSource, net: MaskNet, from: Int = 0, onResult: (w: Int, h: Int, seg: Img) -> Img): Int {
         open().use { src ->
-            val c = Counter(src.estimatedFrames)
+            val c = Counter(src.estimatedFrames, from)
             staged.run(
                 produce = { t("read") { src.next() }?.let { f -> Seg(f.w, f.h, t("pre") { net.input(f) }) } },
                 work = { s -> Seg(s.w, s.h, t("inference") { net.run(s.t) }) },
@@ -296,25 +324,33 @@ class Pipeline(
                 },
                 isCancelled = cancelled,
             )
-            if (c.done == 0) throw IllegalStateException("No frames could be read from this video.")
+            if (c.done == 0) throw IllegalStateException("No frames could be read from this video.") // when continuing, 0 new frames is fine
             return c.done
         }
     }
 
     /** [minSize]: half-size a frame needs to be cleaned (see [minHalf]), for the stats lines. */
-    private fun findMosaicPositions(open: () -> FrameSource, netM: MaskNet, masks: PackedImages, minSize: Int): Array<IntArray> {
+    private fun findMosaicPositions(openAt: (Int) -> FrameSource, netM: MaskNet, masks: PackedImages, minSize: Int, saved: VideoCheckpoint?): Array<IntArray> {
         beginStep("Step:2/4 -- Find mosaic location")
         val xs = ArrayList<Double>(); val ys = ArrayList<Double>(); val ss = ArrayList<Double>()
         var shortSide = 0
-        val n = segmentPass(open, netM) { w, h, seg ->
+        saved?.found?.let { list ->
+            for (f in list) { xs.add(f.x.toDouble()); ys.add(f.y.toDouble()); ss.add(f.size.toDouble()); masks.addPacked(f.maskW, f.maskH, f.mask) }
+            if (list.isNotEmpty()) { frameW = saved.frameW; frameH = saved.frameH; shortSide = minOf(frameW, frameH) }
+        }
+        val from = xs.size
+        if (from > 0) progress.log("   continuing: ${from} frame(s) were already searched")
+        val n = if (saved?.searched == true) from else segmentPass({ openAt(from) }, netM, from) { w, h, seg ->
             shortSide = minOf(w, h)
             frameW = w; frameH = h
             val p = Nets.mosaicPosFromSeg(w, h, seg, opt)
             xs.add(p.x.toDouble()); ys.add(p.y.toDouble()); ss.add(p.size.toDouble())
             masks.add(p.mask)
+            saved?.found(Found(p.x, p.y, p.size, p.mask.w, p.mask.h, masks.packed(masks.size - 1)), w, h)
             p.mask
         }
-        endStep(n)
+        if (saved?.searched == false) saved.searched()
+        endStep(n - from)
         progress.log("Optimize mosaic locations...")
         val fx = Filt.medfilt(xs.toDoubleArray(), opt.medfiltNum)
         val fy = Filt.medfilt(ys.toDoubleArray(), opt.medfiltNum)
@@ -502,11 +538,15 @@ class Pipeline(
      * (writer thread) follows behind and pastes the restored crops into the full frames, so only crops wait in
      * memory, whatever the video's size or length.
      */
-    fun cleanMosaicVideoRestorer(open: () -> FrameSource, sink: FrameSink, restorer: Restorer, netM: MaskNet) {
+    fun cleanMosaicVideoRestorer(open: () -> FrameSource, sink: FrameSink, restorer: Restorer, netM: MaskNet) =
+        cleanVideo({ from -> open().also { s -> repeat(from) { s.skip() } } }, sink, restorer, netM, null)
+
+    /** [openAt]: the video from that frame on. [saved]: continue from what it holds, and add to it. */
+    fun cleanVideo(openAt: (Int) -> FrameSource, sink: FrameSink, restorer: Restorer, netM: MaskNet, saved: VideoCheckpoint?) {
         uncleanedFrames = 0
         val masks = PackedImages()
         val minSize = minHalf()
-        val pos = findMosaicPositions(open, netM, masks, minSize)
+        val pos = findMosaicPositions(openAt, netM, masks, minSize, saved)
         val n = pos.size
         beginStep("Step:3/4 -- Clean Mosaic")
         val plan = planCrops(pos, frameW, frameH, minSize)
@@ -515,11 +555,16 @@ class Pipeline(
             "   restorer: ${plan.stretches.size} stretch(es), ${chunks.count { it.len == Restorer.T }} chunk(s) of ${Restorer.T} frames " +
                 "(${Restorer.OVERLAP} shared and cross-faded), ${chunks.count { it.len == Restorer.T_SHORT }} short chunk(s) of ${Restorer.T_SHORT}",
         )
-        val c = Counter(n)
+        // continuing: frames before [first] are finished. The blending of the frames after it needs every chunk that touches them
+        val first = minOf(saved?.written ?: 0, n)
+        val firstChunk = chunks.indexOfFirst { it.end >= first }.let { if (it < 0) chunks.size else it }
+        val readFrom = if (first == 0) 0 else chunks.getOrNull(firstChunk)?.start ?: first
+        if (first > 0) progress.log("   continuing at frame $first of $n, repeating ${chunks.count { it.start < first && it.end >= first }} restorer call(s) for the blending")
+        val c = Counter(n, first)
         val stats = PassStats()
         // reader-thread state
-        var readIdx = 0
-        var chunkIdx = 0
+        var readIdx = readFrom
+        var chunkIdx = firstChunk
         val crops = HashMap<Int, Img>()
         // AI-thread state: restored crops being cross-faded until no later chunk covers them
         val acc = HashMap<Int, FloatArray>()
@@ -529,7 +574,7 @@ class Pipeline(
         val pool = if (sharpenThreads > 0) SharpenPool() else null
         // writer-thread state
         var follow: FrameSource? = null
-        var writeIdx = 0
+        var writeIdx = first
 
         fun maskFor(i: Int): Img {
             // union over ±2 frames of the stretch: a frame where detection blinked still gets the neighbours' area
@@ -546,7 +591,7 @@ class Pipeline(
 
         /** Writes frames up to [limit] (exclusive) from the following reader, pasting their restored crops. */
         fun flushTo(limit: Int) {
-            val src = follow ?: open().also { follow = it }
+            val src = follow ?: openAt(first).also { follow = it }
             while (writeIdx < minOf(limit, n)) {
                 if (progress.isCancelled) throw CancelledException()
                 val f = t("read") { src.next() } ?: break
@@ -567,12 +612,12 @@ class Pipeline(
                     } else stats.errors++
                 } else stats.passed++
                 t("write") { sink.write(result) }
-                progress.preview(result)
+                if (result !== f) progress.preview(f, result) else progress.preview(result)
                 c.tick()
             }
         }
 
-        try { open().use { src ->
+        try { openAt(readFrom).use { src ->
             staged.run(
                 produce = produce@{
                     if (chunkIdx >= chunks.size) return@produce null
@@ -581,9 +626,15 @@ class Pipeline(
                     crops.keys.removeAll { it < ch.start }
                     try {
                         while (readIdx <= ch.end) {
+                            if (!plan.on[readIdx] || readIdx < ch.start) {
+                                // not needed here: the writer reads it again anyway
+                                if (!t("read") { src.skip() }) break
+                                readIdx++
+                                continue
+                            }
                             val f = t("read") { src.next() } ?: break
                             val i = readIdx++
-                            if (plan.on[i] && i >= ch.start) {
+                            run {
                                 val h = plan.half[i]
                                 crops[i] = t("pre") { Restorer.toCrop(f.crop(plan.x[i] - h, plan.y[i] - h, h * 2, h * 2)) }
                             }
@@ -623,7 +674,7 @@ class Pipeline(
                     for (f in ch.start..lastFinal) {
                         val a = acc.remove(f)
                         val ws = wsum.remove(f)
-                        if (!plan.on[f] || a == null || ws == null || ws <= 0f) continue
+                        if (f < first || !plan.on[f] || a == null || ws == null || ws <= 0f) continue
                         try {
                             val raw = t("post") { Restorer.toImg(a, ws) }
                             patches[f] = pool?.submit(raw, plan.half[f]) ?: java.util.concurrent.CompletableFuture.completedFuture(sharpen(raw, plan.half[f]))
@@ -646,10 +697,10 @@ class Pipeline(
             flushTo(n)
             if (c.done < n) progress.log("   note: the second read of the video ended at frame ${c.done} of $n")
             endStep(c.done)
-            uncleanedFrames = stats.errors
             progress.log(stats.line() + ", ${stats.restarts} restorer call(s)")
             pool?.let { progress.log(it.summary()) }
         } } finally {
+            uncleanedFrames = stats.errors // also when the job stops early: a continued one adds to it
             // the pool is closed even if closing the second reader fails: its calls must end before the caller closes the models
             try { follow?.close() } finally { pool?.close() }
         }

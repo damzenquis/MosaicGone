@@ -23,6 +23,7 @@ class CompareView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? =
     private var split = 0.5f
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val line = Paint().apply { color = Color.WHITE; strokeWidth = 3 * resources.displayMetrics.density }
+    private val arrow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF15171F.toInt(); strokeWidth = 2 * resources.displayMetrics.density; strokeCap = Paint.Cap.SQUARE }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 12 * resources.displayMetrics.scaledDensity }
     private val labelBg = Paint().apply { color = 0x88000000.toInt() }
 
@@ -34,7 +35,6 @@ class CompareView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? =
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(context.getColor(R.color.preview_bg))
         val a = after ?: return
         val r = dest(a)
         val x = r.left + r.width() * split
@@ -50,6 +50,14 @@ class CompareView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? =
         canvas.restore()
         if (before != null) {
             canvas.drawLine(x, r.top, x, r.bottom, line)
+            // the handle: a tile with an arrow to each side
+            val s = 14 * resources.displayMetrics.density
+            val y = r.top + r.height() * 0.76f
+            canvas.drawRect(x - s, y - s, x + s, y + s, line)
+            for (side in listOf(-1, 1)) {
+                canvas.drawLine(x + side * s * 0.25f, y - s * 0.4f, x + side * s * 0.65f, y, arrow)
+                canvas.drawLine(x + side * s * 0.65f, y, x + side * s * 0.25f, y + s * 0.4f, arrow)
+            }
             tag(canvas, "Before", r.left + 6, r.top + 6, left = true)
             tag(canvas, "After", r.right - 6, r.top + 6, left = false)
         }

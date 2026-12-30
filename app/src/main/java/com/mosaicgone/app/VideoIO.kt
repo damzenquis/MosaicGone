@@ -7,12 +7,11 @@ import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
-import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
-import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
+import com.mosaicgone.core.CancelledException
 import com.mosaicgone.core.FrameSink
 import com.mosaicgone.core.FrameSource
 import com.mosaicgone.core.ImageOps
@@ -20,7 +19,6 @@ import com.mosaicgone.core.Img
 import com.mosaicgone.core.RowPool
 import com.mosaicgone.core.Timing
 import com.mosaicgone.core.Yuv
-import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
@@ -100,6 +98,10 @@ class VideoInfo(
     val color: ColorInfo,
     /** 10-bit (or deeper) source, from the codec profile; decoded at full precision where the phone can */
     val tenBit: Boolean = false,
+    /** what kind of file it is, for the log */
+    val note: String? = null,
+    /** how much of the file its pictures and sound are, or -1; little can mean that the rest could not be read */
+    val percentRead: Int = -1,
 ) {
     val displayWidth get() = if (rotation % 180 == 0) width else height
     val displayHeight get() = if (rotation % 180 == 0) height else width
@@ -117,26 +119,19 @@ class VideoInfo(
     }
 }
 
-private fun MediaExtractor.findTrack(prefix: String): Int? {
-    for (i in 0 until trackCount) {
-        if (getTrackFormat(i).getString(MediaFormat.KEY_MIME)?.startsWith(prefix) == true) return i
-    }
-    return null
-}
-
 object VideoProbe {
-    fun probe(ctx: Context, uri: Uri): VideoInfo {
-        val ex = MediaExtractor()
+    /** [quick]: see [SampleReader] */
+    fun probe(ctx: Context, uri: Uri, quick: Boolean = false): VideoInfo {
+        val ex = try {
+            SampleReader(ctx, uri, quick)
+        } catch (e: Exception) {
+            throw IOException(
+                "This phone's video reader cannot open this file (${e.message ?: e.javaClass.simpleName}). " +
+                    "Android reads MP4 / MOV / 3GP, MKV / WebM and MPEG-TS; other containers (e.g. AVI, WMV, FLV) need converting first.", e,
+            )
+        }
         val mmr = MediaMetadataRetriever()
         try {
-            try {
-                ex.setDataSource(ctx, uri, null)
-            } catch (e: Exception) {
-                throw IOException(
-                    "This phone's video reader cannot open this file (${e.message ?: e.javaClass.simpleName}). " +
-                        "Android reads MP4 / MOV / 3GP, MKV / WebM and MPEG-TS; other containers (e.g. AVI, WMV, FLV) need converting first.", e,
-                )
-            }
             val vt = ex.findTrack("video/") ?: throw IOException("This file has no video track.")
             val f = ex.getTrackFormat(vt)
             mmr.setDataSource(ctx, uri)
@@ -144,6 +139,8 @@ object VideoProbe {
             val durationUs = if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION)
             else (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
             var fps = if (f.containsKey(MediaFormat.KEY_FRAME_RATE)) f.getNumber(MediaFormat.KEY_FRAME_RATE)?.toDouble() ?: 0.0 else 0.0
+            // a fragmented file: counted, as its header does not know
+            ex.countedRate(vt).let { if (it in 1.0..240.0) fps = it }
             if (fps <= 0 || fps > 240) {
                 val frames = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toDoubleOrNull() ?: 0.0
                 fps = if (frames > 0 && durationUs > 0) frames / (durationUs / 1e6) else 30.0
@@ -172,9 +169,10 @@ object VideoProbe {
             return VideoInfo(
                 w, h, ((rotation % 360) + 360) % 360, fps, durationUs, at != null,
                 mime, max(100_000, bps), from, color, color.spec.isHdr || isTenBitProfile(mime, with(ColorInfo) { f.int(MediaFormat.KEY_PROFILE) }),
+                ex.note, ex.percentRead,
             )
         } finally {
-            ex.release()
+            ex.close()
             mmr.release()
         }
     }
@@ -209,8 +207,12 @@ class VideoFrameSource(
     /** --parallel_color helper threads */
     private val rows: RowPool? = null,
     announce: Boolean = true,
+    /** start at this frame of the result; [pts] already holds the times of the frames before it */
+    from: Int = 0,
+    private val isCancelled: () -> Boolean = { false },
+    quick: Boolean = false,
 ) : FrameSource {
-    private val ex = MediaExtractor()
+    private val ex = SampleReader(ctx, uri, quick)
     private var codec: MediaCodec
     private val format: MediaFormat
     private val mime: String
@@ -222,6 +224,7 @@ class VideoFrameSource(
     private var inputDone = false
     private var outputDone = false
     private var index = 0
+    private val watch = Stall("decoder", isCancelled)
     private val bi = MediaCodec.BufferInfo()
     private val planes = Array(3) { ByteArray(0) }
 
@@ -231,19 +234,24 @@ class VideoFrameSource(
         // if opening fails, nobody gets an object to close(): release the extractor (and a decoder already started) here
         var opened: MediaCodec? = null
         try {
-            ex.setDataSource(ctx, uri, null)
             val track = ex.findTrack("video/") ?: throw IOException("This file has no video track.")
             ex.selectTrack(track)
             format = ex.getTrackFormat(track)
             mime = format.getString(MediaFormat.KEY_MIME)!!
             codec = openDecoder(softwareFirst = false, announce = announce).also { opened = it }
-            if (startUs > 0) ex.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            if (from > 0) {
+                // the frame thinning (--fps) goes on exactly where it was: replay it over the frames already read
+                for (i in 0 until from) if (intervalUs > 0) while (nextKeepUs <= startUs + pts[i] + 1000) nextKeepUs += intervalUs
+                index = from
+                lastUs = startUs + pts[from - 1]
+                ex.seekBefore(max(startUs, lastUs + 1))
+            } else if (startUs > 0) ex.seekBefore(startUs)
             val end = if (endUs > 0) min(endUs, info.durationUs) else info.durationUs
             val outFps = if (intervalUs > 0) 1e6 / intervalUs else info.fps
             estimatedFrames = max(1, ((end - startUs) / 1e6 * outFps).roundToInt())
         } catch (t: Throwable) {
             opened?.let { c -> runCatching { c.stop() }; runCatching { c.release() } }
-            runCatching { ex.release() }
+            runCatching { ex.close() }
             throw t
         }
     }
@@ -301,16 +309,17 @@ class VideoFrameSource(
         recoveries++
         if (recoveries > MAX_RECOVERIES) throw IOException("The video decoder was lost $MAX_RECOVERIES times; giving up (${e.message})", e)
         log?.invoke("   decoder lost (${e.javaClass.simpleName}: ${e.message?.take(80)}); probably another app needed it. Reopening and continuing (#$recoveries)")
-        runCatching { codec.release() }
+        Stall.release(codec)
         codec = openDecoder(softwareFirst = true, announce = false)
         log?.invoke("   continuing with decoder ${codec.name}")
-        ex.seekTo(max(startUs, lastUs + 1), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        ex.seekBefore(max(startUs, lastUs + 1))
         inputDone = false
         outputDone = false
     }
 
     private companion object {
         const val MAX_RECOVERIES = 10
+        val SKIPPED = Img(1, 1, 1)
     }
 
     /** Splits the time of next() into codec work (read.decode) and colour conversion (read.yuv2rgb). */
@@ -330,6 +339,12 @@ class VideoFrameSource(
             timing?.add("read.decode", System.nanoTime() - t0 - convNanos)
             if (convNanos > 0) timing?.add("read.yuv2rgb", convNanos)
         }
+    }
+
+    /** Decodes the next frame without converting its colours. */
+    override fun skip(): Boolean {
+        val t0 = System.nanoTime()
+        try { return decodeNext { SKIPPED } != null } finally { timing?.add("read.decode", System.nanoTime() - t0) }
     }
 
     private fun copy(buf: ByteBuffer, k: Int): ByteArray {
@@ -433,11 +448,12 @@ class VideoFrameSource(
     private inline fun decodeNext(convert: (Int) -> Img): Img? {
         while (!outputDone) {
             try {
+            watch.check()
             if (!inputDone) {
                 val inIdx = codec.dequeueInputBuffer(10_000)
                 if (inIdx >= 0) {
                     val buf = codec.getInputBuffer(inIdx)!!
-                    val n = ex.readSampleData(buf, 0)
+                    val n = ex.readSampleData(buf)
                     // feed a little past the end so reordered (B) frames still come out
                     if (n < 0 || (endUs > 0 && ex.sampleTime > endUs + 1_000_000)) {
                         codec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
@@ -446,6 +462,7 @@ class VideoFrameSource(
                         codec.queueInputBuffer(inIdx, 0, n, ex.sampleTime, 0)
                         ex.advance()
                     }
+                    watch.moved()
                 }
             }
             val outIdx = codec.dequeueOutputBuffer(bi, 10_000)
@@ -455,6 +472,7 @@ class VideoFrameSource(
                 continue
             }
             if (outIdx < 0) continue
+            watch.moved()
             if (bi.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
             val t = bi.presentationTimeUs
             var frame: Img? = null
@@ -481,63 +499,71 @@ class VideoFrameSource(
     }
 
     override fun close() {
-        try { codec.stop() } catch (_: Exception) {}
-        codec.release()
-        ex.release()
+        Stall.release(codec)
+        ex.close()
     }
 }
 
 /**
- * Video encoder + MP4 muxer. Opens on the first frame (its size is the video size).
- * Always encodes at the source's bitrate, in HEVC when the source is HEVC (and the phone can), else H.264 High,
- * with the source's colour standard/range, tagged in the output. Copies the source's audio.
+ * A codec that takes no frame and gives none for [LIMIT_MS] is treated like one Android took away: the caller opens
+ * another. Every wait on a codec also ends when the job is cancelled.
+ */
+class Stall(private val what: String, private val isCancelled: () -> Boolean) {
+    private var last = android.os.SystemClock.elapsedRealtime()
+    fun moved() { last = android.os.SystemClock.elapsedRealtime() }
+    private var asked = 0L
+    fun check() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        // the caller may have been busy elsewhere (the AI): count only while it keeps asking
+        if (now - asked > 2000) last = now
+        asked = now
+        if (isCancelled()) throw CancelledException()
+        if (now - last > LIMIT_MS) { last = now; throw IllegalStateException("the $what stopped answering") }
+    }
+
+    companion object {
+        var LIMIT_MS = 30_000L
+        /** Releases a codec without waiting for one that hangs. */
+        fun release(c: MediaCodec) {
+            val t = kotlin.concurrent.thread(isDaemon = true, name = "codec-release") { runCatching { c.stop() }; runCatching { c.release() } }
+            t.join(3000)
+        }
+    }
+}
+
+/**
+ * Video encoder. Opens on the first frame (its size is the video size). Always encodes at the source's bitrate, in
+ * HEVC when the source is HEVC (and the phone can), else H.264 High, with the source's colour standard/range.
  *
- * If Android takes the encoder away (another app needed it), the part written so far is closed as a finished
- * file, a new encoder continues in a new part (frames the lost encoder still held are sent again), and the parts
- * are joined on [close]. If the job fails, [close] still leaves a playable file of everything written: [outputs].
+ * Every encoded frame goes straight into the job's folder ([store]), where it is safe if the app is closed. If Android
+ * takes the encoder away, a new one continues in the same file (the frames the lost one still held are sent again).
+ * The MP4 is made at the end from what the folder holds.
  */
 class VideoFrameSink(
-    private val ctx: Context, private val file: File, private val fps: Double,
-    private val pts: List<Long>, private val audioUri: Uri?, private val startUs: Long, private val endUs: Long,
+    private val store: JobStore, private val fps: Double,
     private val log: (String) -> Unit,
     private val timing: Timing? = null,
     private val source: VideoInfo,
     /** --parallel_color helper threads */
     private val rows: RowPool? = null,
+    private val isCancelled: () -> Boolean = { false },
 ) : FrameSink {
+    private val pts get() = store.pts
+    private val watch = Stall("encoder", isCancelled)
     private var codec: MediaCodec? = null
     private var codecMime = ""
     private var codecFormat: MediaFormat? = null
-    private var muxer: MediaMuxer? = null
-    private var partFile = file
-    /** a finished part and the result time of its first frame */
-    private class Part(val file: File, val firstUs: Long)
-    private val parts = ArrayList<Part>()
-    private var partFirstUs = 0L
-    private var videoTrack = -1
-    private var audioTrack = -1
-    private var started = false
     private var w = 0
     private var h = 0
-    private var frames = 0
-    private var lastPts = -1L
+    private var frames = store.written
+    private var lastPts = store.lastPts
     private val bi = MediaCodec.BufferInfo()
     private var nv12: ByteArray? = null
     private lateinit var spec: Yuv.Spec
     /** frames handed to the encoder but not in the file yet (re-sent if the encoder is lost), by timestamp */
     private val inFlight = LinkedHashMap<Long, Img>()
-    /** timestamps written to the current part */
-    private var written = 0
-    private var totalWritten = 0
-    /** result time up to which audio is already in a finished part */
-    private var audioDoneUs = 0L
-    private var lastWrittenUs = -1L
     private var recoveries = 0
     private var closed = false
-    private var storageFull = false
-
-    /** files with the result: one normally; several only if parts could not be joined */
-    val outputs = ArrayList<File>()
 
     private fun encoderFor(mime: String, f: MediaFormat): String? = MediaCodecList(MediaCodecList.REGULAR_CODECS).findEncoderForFormat(f)
         ?: MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { it.isEncoder && mime in it.supportedTypes }?.name
@@ -595,7 +621,6 @@ class VideoFrameSink(
         }
         if (codec == null) throw IOException("No video encoder accepted ${tw}x$th: ${lastError?.message}")
         w = tw; h = th
-        muxer = MediaMuxer(partFile.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
     }
 
     /** Splits the time of write() into colour conversion (write.rgb2yuv) and codec/muxer work (write.encode). */
@@ -643,10 +668,12 @@ class VideoFrameSink(
         val c = codec!!
         var inIdx: Int
         while (true) {
+            watch.check()
             inIdx = c.dequeueInputBuffer(10_000)
             if (inIdx >= 0) break
             drain(false)
         }
+        watch.moved()
         // read the capacity first: once the Image is taken, the ByteBuffer for this index must not be touched
         val capacity = c.getInputBuffer(inIdx)!!.capacity()
         val image = c.getInputImage(inIdx)
@@ -666,17 +693,17 @@ class VideoFrameSink(
     }
 
     /**
-     * The encoder is gone: close the part written so far as a finished file, start a new encoder and part, and send
-     * the frames the old encoder still held again.
+     * The encoder is gone: start a new one and send the frames the old one still held again. Later tries wait a little
+     * longer, so the app that took it has time to let go.
      */
     private fun recoverEncoder(e: Exception) {
         while (true) {
             recoveries++
             if (recoveries > MAX_RECOVERIES) throw IOException("The video encoder was lost $MAX_RECOVERIES times; giving up (${e.message})", e)
-            log("   encoder lost (${e.javaClass.simpleName}: ${e.message?.take(80)}); probably another app needed it. Continuing in a new part (#$recoveries)")
-            runCatching { codec?.release() }
+            log("   encoder lost (${e.javaClass.simpleName}: ${e.message?.take(80)}); probably another app needed it. Continuing with a new one (#$recoveries)")
+            codec?.let { Stall.release(it) }
             codec = null
-            finishPart()
+            for (i in 0 until min(20, (recoveries - 1) * 4)) { if (isCancelled()) throw CancelledException(); Thread.sleep(250) }
             try {
                 reopenEncoder()
                 for ((t, img) in inFlight.entries.sortedBy { it.key }.map { it.key to it.value }) feed(img, t)
@@ -687,7 +714,7 @@ class VideoFrameSink(
         }
     }
 
-    /** Same settings; the same encoder first (keeps the stream compatible for joining), then software ones. */
+    /** Same settings; the same encoder first (keeps the stream compatible), then software ones. */
     private fun reopenEncoder() {
         val f = MediaFormat(codecFormat!!)
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder && codecMime in it.supportedTypes }
@@ -701,9 +728,6 @@ class VideoFrameSink(
                 c.start()
                 codec = c
                 log("   continuing with encoder ${ci.name}")
-                partFile = File(file.path + ".part${parts.size}")
-                partFile.delete()
-                muxer = MediaMuxer(partFile.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 return
             } catch (x: Exception) {
                 last = x
@@ -746,34 +770,22 @@ class VideoFrameSink(
         return a
     }
 
-    // lint (UsableSpace) suggests getAllocatableBytes(), which counts space Android could free by clearing caches; what
-    // matters after a failed write is the space that was really there
-    @SuppressLint("UsableSpace")
     private fun drain(endOfStream: Boolean) {
         val c = codec ?: return
         while (true) {
+            if (endOfStream) watch.check()
             val idx = c.dequeueOutputBuffer(bi, if (endOfStream) 10_000 else 0)
             when {
                 idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) return
-                idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> startMuxer(c.outputFormat)
+                idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> store.startRun(c.outputFormat)
                 idx >= 0 -> {
+                    watch.moved()
                     val buf = c.getOutputBuffer(idx)!!
                     if (bi.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) bi.size = 0
-                    if (bi.size > 0 && started) {
+                    if (bi.size > 0 && inFlight.remove(bi.presentationTimeUs) != null) {
                         buf.position(bi.offset); buf.limit(bi.offset + bi.size)
-                        if (written == 0) partFirstUs = bi.presentationTimeUs
-                        try {
-                            muxer!!.writeSampleData(videoTrack, buf, bi)
-                        } catch (e: IllegalStateException) {
-                            // a full phone fails the same way as a lost encoder, but another encoder cannot help
-                            if ((file.parentFile?.usableSpace ?: Long.MAX_VALUE) > STORAGE_FULL_BYTES) throw e
-                            storageFull = true
-                            throw IOException("The phone's storage is full. Free some space and run the job again.", e)
-                        }
-                        written++
-                        totalWritten++
-                        inFlight.remove(bi.presentationTimeUs)
-                        if (bi.presentationTimeUs > lastWrittenUs) lastWrittenUs = bi.presentationTimeUs
+                        // an IOException here (storage full) ends the job; it is not a lost encoder
+                        store.addVideo(bi.presentationTimeUs, bi.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME, buf)
                     }
                     c.releaseOutputBuffer(idx, false)
                     if (bi.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
@@ -782,229 +794,41 @@ class VideoFrameSink(
         }
     }
 
-    private fun startMuxer(videoFormat: MediaFormat) {
-        val m = muxer!!
-        videoTrack = m.addTrack(videoFormat)
-        audioTrack = -1
-        if (audioUri != null) {
-            try {
-                MediaExtractor().apply { setDataSource(ctx, audioUri, null) }.useExtractor { ex ->
-                    ex.findTrack("audio/")?.let { at -> audioTrack = m.addTrack(ex.getTrackFormat(at)) }
-                }
-            } catch (e: Exception) {
-                if (parts.isEmpty()) log("Audio could not be copied (${e.message}); the result will be silent.")
-                audioTrack = -1
-            }
-        }
-        m.start()
-        started = true
-        written = 0
-    }
-
-    /** Source audio for result times [fromUs, toUs) (relative to the start of the processed part). */
-    private fun copyAudio(m: MediaMuxer, fromUs: Long, toUs: Long) {
-        if (audioTrack < 0 || audioUri == null) return
-        val a0 = System.nanoTime()
-        try {
-            MediaExtractor().apply { setDataSource(ctx, audioUri, null) }.useExtractor { ex ->
-                val at = ex.findTrack("audio/") ?: return@useExtractor
-                ex.selectTrack(at)
-                ex.seekTo(startUs + fromUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-                val buf = ByteBuffer.allocateDirect(1 shl 20)
-                val info = MediaCodec.BufferInfo()
-                while (true) {
-                    val n = ex.readSampleData(buf, 0)
-                    if (n < 0) break
-                    val t = ex.sampleTime
-                    if ((endUs > 0 && t >= endUs) || t - startUs >= toUs) break
-                    if (t - startUs >= fromUs) {
-                        val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                        info.set(0, n, t - startUs, flags)
-                        m.writeSampleData(audioTrack, buf, info)
-                    }
-                    ex.advance()
-                }
-            }
-        } catch (e: Exception) {
-            log("Audio copy stopped early: ${e.message}")
-        }
-        timing?.add("audio", System.nanoTime() - a0)
-    }
-
-    /** Ends the current part as a playable file (with its audio) and remembers it. */
-    private fun finishPart() {
-        val m = muxer ?: return
-        muxer = null
-        val ok = started && written > 0
-        if (ok) {
-            // audio up to the end of the last frame of this part; the next part continues from there
-            val to = lastWrittenUs + (1e6 / fps).toLong()
-            copyAudio(m, audioDoneUs, to)
-            audioDoneUs = to
-        }
-        var closedWell = true
-        try { if (started) m.stop() } catch (_: Exception) { closedWell = false }
-        m.release()
-        started = false
-        if (ok && (closedWell || !storageFull)) {
-            // the first part was written to the final name; keep it aside so the joined file can take that name
-            if (partFile == file) {
-                val p0 = File(file.path + ".part0")
-                p0.delete()
-                if (!file.renameTo(p0)) throw IOException("Could not keep the first part of the video")
-                partFile = p0
-            }
-            parts.add(Part(partFile, partFirstUs))
-        } else partFile.delete()
-    }
-
     val frameCount get() = frames
 
-    /** frames actually in the file(s) */
-    val writtenCount get() = totalWritten
+    /** frames safely stored */
+    val writtenCount get() = store.written
 
+    /** Gets the last frames out of the encoder. When the job stops early they are simply made again on resume. */
     override fun close() {
         if (closed) return
         closed = true
-        var lost: IOException? = null
-        while (codec != null) {
+        var lost: Exception? = null
+        while (codec != null && !isCancelled()) {
             try {
                 val c = codec!!
                 var inIdx: Int
-                do { inIdx = c.dequeueInputBuffer(10_000); if (inIdx < 0) drain(false) } while (inIdx < 0)
+                do { watch.check(); inIdx = c.dequeueInputBuffer(10_000); if (inIdx < 0) drain(false) } while (inIdx < 0)
                 c.queueInputBuffer(inIdx, 0, 0, lastPts + 1, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                 drain(true)
                 break
+            } catch (e: CancelledException) {
+                break
             } catch (e: IllegalStateException) {
-                if (inFlight.isEmpty()) break // every frame is already in the file
+                if (inFlight.isEmpty()) break // every frame is already stored
                 // lost with the last frames still inside: send them again, as during the job
-                try { recoverEncoder(e) } catch (x: IOException) { if (inFlight.isNotEmpty()) lost = x; break }
+                try { recoverEncoder(e) } catch (x: Exception) { if (inFlight.isNotEmpty()) lost = x; break }
             } catch (e: IOException) {
                 lost = e
                 break
             }
         }
-        if (lost != null) log("   the end of the video could not be written (${lost.message?.take(80)}); keeping what was written")
-        codec?.let { c ->
-            try { c.stop() } catch (_: Exception) {}
-            c.release()
-            codec = null
-        }
-        if (parts.isEmpty()) {
-            // the normal case: one part, written to the final name; add the audio and close it
-            var closedWell = true
-            muxer?.let { m ->
-                if (started && written > 0) copyAudio(m, 0, lastWrittenUs + (1e6 / fps).toLong())
-                try { if (started) m.stop() } catch (_: Exception) { closedWell = false }
-                m.release()
-            }
-            muxer = null
-            if (written > 0 && (closedWell || !storageFull)) outputs.add(underFinalName(partFile))
-        } else {
-            finishPart()
-            join()
-        }
-        // frames are missing: the caller must not report a complete video (what was written is in [outputs])
+        codec?.let { Stall.release(it) }
+        codec = null
         lost?.let { throw it }
-    }
-
-    /** The only file: it gets the final name (an encoder lost before its first output leaves the video in ".part0"). */
-    private fun underFinalName(f: File): File {
-        if (f == file) return file
-        file.delete()
-        return if (f.renameTo(file)) file else f
-    }
-
-    /** Joins the parts into [file]; if that is not possible (a different encoder took over), keeps them as separate files. */
-    private fun join() {
-        if (parts.size == 1) {
-            outputs.add(underFinalName(parts[0].file))
-            return
-        }
-        try {
-            if (joinParts()) {
-                parts.forEach { it.file.delete() }
-                outputs.add(file)
-                log("   joined ${parts.size} parts into one video")
-                return
-            }
-            log("   the parts use different encoder settings and cannot be joined; saving them as separate files")
-        } catch (e: Exception) {
-            // every part is a finished video: never lose them because of the joining
-            log("   the parts could not be joined ($e); saving them as separate files")
-        }
-        file.delete()
-        parts.forEachIndexed { i, p ->
-            val dst = if (i == 0) file else File(file.path.removeSuffix(".mp4") + "_part${i + 1}.mp4")
-            dst.delete()
-            outputs.add(if (p.file.renameTo(dst)) dst else p.file)
-        }
-    }
-
-    /** False when the parts' streams differ. Throws if the joined file is not complete. */
-    private fun joinParts(): Boolean {
-        val formats = parts.map { p -> MediaExtractor().apply { setDataSource(p.file.path) }.useExtractor { ex -> ex.findTrack("video/")?.let { ex.getTrackFormat(it) } } }
-        fun csd(f: MediaFormat?, k: String) = f?.takeIf { it.containsKey(k) }?.getByteBuffer(k)?.let { b -> ByteArray(b.remaining()).also { b.duplicate().get(it) } }
-        val same = formats.all { f -> csd(f, "csd-0").contentEquals(csd(formats[0], "csd-0")) && csd(f, "csd-1").contentEquals(csd(formats[0], "csd-1")) }
-        if (!same) return false
-        val out = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        try {
-            val tracks = HashMap<String, Int>()
-            MediaExtractor().apply { setDataSource(parts[0].file.path) }.useExtractor { ex ->
-                for (i in 0 until ex.trackCount) {
-                    val f = ex.getTrackFormat(i)
-                    val kind = f.getString(MediaFormat.KEY_MIME)!!.substringBefore('/')
-                    tracks[kind] = out.addTrack(f)
-                }
-            }
-            out.start()
-            var buf = ByteBuffer.allocateDirect(4 shl 20)
-            val info = MediaCodec.BufferInfo()
-            var videoSamples = 0
-            for (p in parts) {
-                MediaExtractor().apply { setDataSource(p.file.path) }.useExtractor { ex ->
-                    // Android starts every file's clock at zero: this is what to add to get back to the video's own time
-                    val shift = ex.findTrack("video/")!!.let { v ->
-                        ex.selectTrack(v)
-                        val first = ex.sampleTime
-                        ex.unselectTrack(v)
-                        p.firstUs - first
-                    }
-                    val map = HashMap<Int, Int>()
-                    for (i in 0 until ex.trackCount) {
-                        val kind = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME)!!.substringBefore('/')
-                        tracks[kind]?.let { map[i] = it; ex.selectTrack(i) }
-                    }
-                    ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                    while (true) {
-                        val size = ex.sampleSize
-                        if (size > buf.capacity()) buf = ByteBuffer.allocateDirect(size.toInt())
-                        val n = ex.readSampleData(buf, 0)
-                        if (n < 0) break
-                        val flags = if (ex.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                        info.set(0, n, ex.sampleTime + shift, flags)
-                        map[ex.sampleTrackIndex]?.let {
-                            out.writeSampleData(it, buf, info)
-                            if (it == tracks["video"]) videoSamples++
-                        }
-                        ex.advance()
-                    }
-                }
-            }
-            out.stop()
-            if (videoSamples != totalWritten) throw IOException("$videoSamples of $totalWritten frames")
-        } finally {
-            out.release()
-        }
-        return true
     }
 
     private companion object {
         const val MAX_RECOVERIES = 10
-        /** less than this left: a failed write means the storage is full */
-        const val STORAGE_FULL_BYTES = 16L shl 20
     }
 }
-
-private inline fun <T> MediaExtractor.useExtractor(block: (MediaExtractor) -> T): T = try { block(this) } finally { release() }
-

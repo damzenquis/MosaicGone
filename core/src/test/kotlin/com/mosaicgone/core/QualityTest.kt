@@ -232,7 +232,7 @@ class QualityTest {
         }
     }
 
-    /** Each More Options setting against the default, on two clips. -> build/quality_report.md */
+    /** Each Fine-tune setting against the default, on two clips. -> build/quality_report.md */
     @Test fun scoreVariants() {
         val report = StringBuilder("# Mosaic-area quality vs ground truth\n\nPSNR (dB, higher = closer to the original) and SSIM (1 = identical), mosaic area only.\n\n")
         for (name in listOf("onepiece", "shapes")) {

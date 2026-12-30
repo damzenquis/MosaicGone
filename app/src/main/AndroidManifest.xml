@@ -43,5 +43,10 @@
             android:name=".ProcessingService"
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
+
+        <!-- the buttons of the job's notification -->
+        <receiver
+            android:name=".JobActions"
+            android:exported="false" />
     </application>
 </manifest>

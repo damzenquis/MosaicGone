@@ -9,7 +9,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.FileInputStream
 import java.nio.channels.FileChannel
 
-data class JobRequest(val media: Uri, val isVideo: Boolean, val displayName: String, val opt: Options)
+data class JobRequest(val media: Uri, val isVideo: Boolean, val displayName: String, val opt: Options, val resume: Boolean = false, val saveOnly: Boolean = false)
+
+/** Why a running job is asked to stop. All but [DISCARD] keep the finished work. */
+enum class Stop { NONE, DISCARD, PAUSE, SAVE, TIME_LIMIT, STORAGE }
 
 sealed interface JobStatus {
     data object Idle : JobStatus
@@ -19,9 +22,47 @@ sealed interface JobStatus {
         val seconds: Long, val log: List<String>, val logFile: LogFile?,
         /** saved, but not everything went right (e.g. frames left uncleaned); shown under the result */
         val warning: String? = null,
+        val compareAt: CompareAt? = null,
     ) : JobStatus
     data class Failed(val message: String, val log: List<String>, val logFile: LogFile?) : JobStatus
     data class Cancelled(val log: List<String>, val logFile: LogFile?) : JobStatus
+    /** stopped with its finished work kept */
+    data class Paused(val message: String, val log: List<String>, val logFile: LogFile?) : JobStatus
+}
+
+/** The same moment in the original and in the result, in µs. */
+data class CompareAt(val source: Long, val result: Long)
+
+/** The newest finished frame, small, with the original it was made from when it had a mosaic. */
+class Preview(val before: Bitmap?, val after: Bitmap)
+
+/** The parts of a job as the screens and the notification name them. */
+enum class Step(val title: String) {
+    PREPARE("Getting ready"), FIND("Finding the mosaic"), CLEAN("Cleaning the mosaic"), SAVE("Saving");
+
+    companion object {
+        /** [text]: the step as the log names it */
+        fun of(text: String) = when {
+            "Find mosaic" in text -> FIND
+            "Clean Mosaic" in text -> CLEAN
+            text.startsWith("Saving") || text.startsWith("Step:4") -> SAVE
+            else -> PREPARE
+        }
+
+        /** the search's share of a video job: 0.2 of 1.5 seconds per frame on the reference phone (see AutoTune) */
+        private const val FIND_SHARE = 13.0
+
+        /** 0..100 for the whole job, or null while there is nothing to count */
+        fun percent(step: Step, done: Int, total: Int): Double? {
+            val part = if (total > 0) (done.toDouble() / total).coerceIn(0.0, 1.0) else null
+            return when (step) {
+                PREPARE -> null
+                FIND -> FIND_SHARE * (part ?: 0.0)
+                CLEAN -> part?.let { FIND_SHARE + (100 - FIND_SHARE) * it }
+                SAVE -> 100.0
+            }
+        }
+    }
 }
 
 /** The job log saved as text in Download/MosaicGone. */
@@ -30,9 +71,11 @@ data class LogFile(val uri: Uri, val name: String)
 /** The one job that can run at a time; shared by the service and the screens. */
 object Jobs {
     val status = MutableStateFlow<JobStatus>(JobStatus.Idle)
-    val preview = MutableStateFlow<Bitmap?>(null)
+    val preview = MutableStateFlow<Preview?>(null)
     @Volatile var request: JobRequest? = null
-    @Volatile var cancelRequested = false
+    val stopping = MutableStateFlow(Stop.NONE)
+    var stop: Stop by stopping::value
+    val cancelRequested get() = stop != Stop.NONE
 
     val isBusy get() = status.value is JobStatus.Running
 }

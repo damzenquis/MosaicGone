@@ -13,6 +13,7 @@ import com.mosaicgone.core.Img
 import java.io.File
 import java.io.IOException
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 object Media {
@@ -168,6 +169,35 @@ object Media {
         return toBitmap(small)
     }
 
+    /** a Gallery entry that was never completed */
+    fun isPending(ctx: Context, uri: Uri): Boolean = runCatching {
+        ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.IS_PENDING), null, null, null)?.use { it.moveToFirst() && it.getInt(0) == 1 }
+    }.getOrNull() == true
+
+    /**
+     * The video's picture at [us] (or a little way in), at most [side] pixels wide or high. [quick]: any picture will do;
+     * one near the start where the place could only be found by reading the whole file.
+     */
+    fun videoFrame(ctx: Context, uri: Uri, us: Long, side: Int, quick: Boolean = false): Bitmap? {
+        // Android cannot find a place in such a file reliably: decode up to it
+        val (special, seekable) = SampleReader(ctx, uri, quick).use { it.special to it.seekable }
+        if (special) {
+            val info = VideoProbe.probe(ctx, uri, quick)
+            val (w, h) = info.outputSize(0)
+            val at = (if (quick && !seekable) min(us, 1_000_000L) else us).coerceIn(0L, max(0L, info.durationUs - 500_000))
+            return VideoFrameSource(ctx, uri, info, w, h, max(0L, at - 1000), 0L, 0, ArrayList(), quick = quick).use { it.next() }?.let { previewBitmap(it, side) }
+        }
+        val r = android.media.MediaMetadataRetriever()
+        try {
+            r.setDataSource(ctx, uri)
+            return r.getScaledFrameAtTime(us, android.media.MediaMetadataRetriever.OPTION_CLOSEST, side, side)?.let {
+                if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false)
+            }
+        } finally {
+            r.release()
+        }
+    }
+
     private fun insert(ctx: Context, collection: Uri, name: String, mime: String, dir: String): Uri {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -273,6 +303,13 @@ object Media {
     const val LOG_DIR = "Download/MosaicGone"
 
     /** Saves the job log as UTF-8 text to Download/MosaicGone. */
+    /** Replaces the text of a file saved before; false if it is gone. */
+    fun rewriteText(ctx: Context, uri: Uri, text: String): Boolean = runCatching {
+        val there = ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { it.moveToFirst() } == true
+        if (there) ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        there
+    }.getOrDefault(false)
+
     fun saveText(ctx: Context, text: String, name: String): Uri {
         val uri = insert(ctx, MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), name, "text/plain", LOG_DIR)
         try {
@@ -286,10 +323,12 @@ object Media {
     }
 
     /** Copies the finished mp4 to Movies/MosaicGone. */
-    fun saveVideo(ctx: Context, file: File, name: String): Uri {
+    /** [write] makes the file directly in the Gallery's entry, which stays hidden until it is complete. */
+    fun writeVideo(ctx: Context, name: String, started: (Uri) -> Unit = {}, write: (java.io.FileDescriptor) -> Unit): Uri {
         val uri = insert(ctx, MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), name, "video/mp4", "Movies/MosaicGone")
+        started(uri)
         try {
-            ctx.contentResolver.openOutputStream(uri)!!.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 20) } }
+            ctx.contentResolver.openFileDescriptor(uri, "rw")!!.use { write(it.fileDescriptor); it.fileDescriptor.sync() }
         } catch (e: Exception) {
             ctx.contentResolver.delete(uri, null, null)
             throw e

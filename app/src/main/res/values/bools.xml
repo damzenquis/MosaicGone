@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- dark icons on the status and navigation bars -->
+    <bool name="light">true</bool>
+</resources>

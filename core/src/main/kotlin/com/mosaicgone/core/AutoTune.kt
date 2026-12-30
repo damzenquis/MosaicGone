@@ -5,7 +5,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * "Auto-Select Options": picks the More Options values for this phone, this file and FPS.
+ * Automatic settings: picks the Fine-tune values for this phone, this file and FPS.
  *
  * Costs are for the minimum device (Galaxy A17 class, 2 performance cores at 2.4 GHz, 6 efficiency cores at
  * 2.0 GHz), measured there for YOLOX-Nano and the scaled BasicVSR++ (see [RESTORER]).
@@ -71,9 +71,28 @@ object AutoTune {
         return sr * f
     }
 
+    /** seconds of the video that will be processed */
+    fun seconds(o: Options, durationSec: Double): Double =
+        if (o.lastTime > 0) minOf(o.lastTime, max(0.0, durationSec - o.startTime)) else max(0.0, durationSec - o.startTime)
+
+    /** Rough upper bound in seconds for a video or GIF with these options (a mosaic in every frame), or null. */
+    fun estimate(device: Device, media: Media, o: Options): Double? {
+        if (media.kind == Kind.IMAGE || media.fps <= 0 || media.durationSec <= 0) return null
+        val fps = if (o.fps > 0) minOf(o.fps.toDouble(), media.fps) else media.fps
+        val clean = (if (o.modelName == Options.LADA) LADA else RESTORER) / device.aiSpeed
+        val aiThreads = if (o.threads > 0) o.threads else if (device.heterogeneous) device.perfCores else minOf(4, device.cores)
+        val sr = (if (o.srModel == Options.SR_GENERAL) SR_GENERAL else SR_ANIME) / device.aiSpeed
+        val sharpen = when {
+            !o.enhancePatch -> 0.0
+            o.parallelSharpen -> parallelSharpenCost(sr, clean, device.spare(aiThreads), device.effGHz)
+            else -> sr
+        }
+        return seconds(o, media.durationSec) * fps * (DETECTOR / device.aiSpeed + clean + sharpen)
+    }
+
     /**
      * [current]: the form as it is (model, FPS, start/duration, the extra text box are kept);
-     * returns a copy with the More Options values chosen.
+     * returns a copy with the Fine-tune values chosen.
      */
     fun choose(device: Device, media: Media, current: Options): Result {
         val o = current.copy()
@@ -135,11 +154,7 @@ object AutoTune {
             if (needMB > device.heapMB - 96) why += "Note: this phone gives the app ${device.heapMB} MB; the video will be processed somewhat smaller than its source (needs ~$needMB MB at full size)."
         }
 
-        val estimate = if (video && outFps > 0 && media.durationSec > 0) {
-            val dur = if (o.lastTime > 0) minOf(o.lastTime, max(0.0, media.durationSec - o.startTime)) else max(0.0, media.durationSec - o.startTime)
-            dur * outFps * (DETECTOR / device.aiSpeed + clean)
-        } else null
-        return Result(o, why, estimate)
+        return Result(o, why, estimate(device, media, o))
     }
 
     /**

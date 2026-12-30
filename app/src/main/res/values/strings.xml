@@ -1,42 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources xmlns:tools="http://schemas.android.com/tools">
+<resources>
     <string name="app_name">MosaicGone</string>
-    <string name="step1">Step 1 · Image or video</string>
-    <string name="step2">Step 2 · Pretrained model</string>
-    <string name="pick_media">Tap to choose an image or video</string>
-    <string name="pick_model">Tap to choose a model</string>
-    <string name="reading_file">Reading the file…</string>
-    <string name="cannot_read_file">Could not read this file: %1$s</string>
-    <string name="mode">Mode</string>
-    <string name="fps">FPS (0 = original)</string>
-    <string name="more_options">More Options</string>
-    <string name="run">Run!</string>
-    <string name="sharp_tip">For a more \"realistic\" quality using our BasicVSR++ model, open More Options and pick \"Sharpen the cleaned area only\", then choose one of the sharpeners with denoise at 0.</string>
-    <string name="menu">Menu</string>
-    <string name="auto_select">Auto-Select Options</string>
-    <string name="support">Support</string>
+    <string name="tagline">Clear the\nmosaic.</string>
+    <string name="choose_file">Choose photo or video</string>
     <string name="support_button">Support! ☕</string>
+    <string name="back">Back</string>
+    <string name="menu">Menu</string>
+    <string name="to_light">Switch to light</string>
+    <string name="to_dark">Switch to dark</string>
+    <string name="support">Support</string>
     <string name="help">Help</string>
     <string name="about">About</string>
     <string name="credits">Credits</string>
     <string name="license">License</string>
-    <string name="theme_light">Light</string>
-    <string name="theme_dark">Dark</string>
-    <string name="cancel">Cancel</string>
+    <string name="cannot_read_file">Could not read this file: %1$s</string>
+
+    <string name="choosing_settings">Choosing the best settings</string>
+    <string name="reading_phone_and_file">Reading the file and this phone</string>
+    <string name="settings_auto">Set for this file</string>
+    <string name="settings_yours">Your settings</string>
+    <string name="auto">Auto</string>
+    <string name="auto_why">Automatic settings: why these?</string>
+    <string name="back_to_auto">Back to auto</string>
+    <string name="fast">Fast</string>
+    <string name="fast_sub">BasicVSR++, made for phones</string>
+    <string name="detailed">Detailed</string>
+    <string name="detailed_sub">Lada, takes over 2× as long</string>
+    <string name="sharpen">Sharpen</string>
+    <string name="part">Part to clean</string>
+    <string name="fine_tune">Fine-tune</string>
+    <string name="run">Run</string>
+    <string name="done">Done</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="why">Why these settings?</string>
+    <string name="use_last">Use my last settings</string>
+    <string name="detected_cpu">Detected: %1$s</string>
+
     <string name="share">Share</string>
     <string name="open">Open</string>
-    <string name="again">Process another</string>
-    <string name="detected_cpu">Detected: %1$s</string>
-    <string name="default_mask_threshold" translatable="false">128</string>
-    <string name="choose_media_first">Choose an image or video first</string>
-    <string name="see_running_job">See running job</string>
-    <string name="reading_phone_and_file">Reading the phone and the file…</string>
+    <string name="again">Clean another</string>
+    <string name="stop">Stop</string>
+    <string name="pause">Pause</string>
+    <string name="pausing">Pausing after this step…</string>
+    <string name="resume">Resume</string>
     <string name="cancelling">Cancelling…</string>
-    <string name="progress_count">%1$s/%2$s</string>
-    <string name="finished_in">Finished! (%1$s)</string>
-    <string name="status_error">Error</string>
-    <string name="status_cancelled">Cancelled</string>
+    <string name="stopping">Stopping after this step…</string>
+    <string name="details">Details and log</string>
+    <string name="compare">Compare</string>
+    <string name="play">Play</string>
+    <string name="compare_hint">Before and after. Drag to compare.</string>
     <string name="log_hint">Log with timing breakdown, saved to Download/MosaicGone. Tap to open, long-press to share.</string>
-    <!-- lint (TypographyDashes): the double hyphens start command-line options here; an em dash would make them wrong -->
-    <string name="extra_options_hint" tools:ignore="TypographyDashes">More options, e.g. --medfilt_num 7 --no_feather</string>
 </resources>

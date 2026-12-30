@@ -1,27 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Light theme; values-night/colors.xml holds the same names for the dark theme. -->
+<!-- Light theme: white and the logo's blue; values-night/colors.xml holds the same names for the dark theme (black and the
+     logo's red). The logo's other colours appear only in tiles (Tiles.kt). -->
 <resources>
-    <color name="window_bg">#ECECEC</color>
-    <color name="surface">#FFFFFF</color>
-    <color name="ink">#1D1D1D</color>
-    <color name="muted">#6B6B6B</color>
-    <color name="placeholder">#9A9A9A</color>
-    <color name="line">#C9C9C9</color>
-    <color name="accent">#2B6CB0</color>
-    <color name="on_accent">#FFFFFF</color>
-    <color name="warn">#B04A00</color>
-    <color name="ok">#2F7D32</color>
-    <!-- header, status bar, big buttons and the small "…" / theme chips; light enough that the logo stands out on it -->
-    <color name="tint">#CFE6FA</color>
-    <color name="on_tint">#1D1D1D</color>
-    <color name="tint_line">#8FBBE0</color>
-    <color name="bars">#DCDCDC</color>
-    <!-- the command and log boxes, the thumbnail before it loads -->
-    <color name="code_bg">#F6F6F6</color>
-    <color name="code_ink">#444444</color>
-    <color name="thumb_bg">#BBBBBB</color>
-    <!-- behind pictures and videos: dark in both themes -->
-    <color name="preview_bg">#222222</color>
+    <color name="window_bg">#FFFFFF</color>
+    <color name="surface">#F2F4FA</color>
+    <color name="ink">#15171F</color>
+    <color name="muted">#5A6071</color>
+    <color name="line">#D3D9E8</color>
+    <!-- text, links and field outlines in the theme's colour -->
+    <color name="accent">#2546D2</color>
+    <!-- the main button of a screen, with white text -->
+    <color name="fill">#2F55F0</color>
+    <!-- behind the chosen one of several -->
+    <color name="soft">#E7ECFF</color>
+    <color name="warn">#A04300</color>
+    <!-- the command and log boxes -->
+    <color name="code_bg">#FFFFFF</color>
+    <color name="code_ink">#3A3F4D</color>
     <!-- launcher icon background (the same in both themes) -->
     <color name="icon_bg">#FFFFFF</color>
 </resources>

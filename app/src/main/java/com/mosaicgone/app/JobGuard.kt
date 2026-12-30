@@ -97,9 +97,12 @@ object JobGuard {
             append("Reported by Android: $reason\n")
             if (crash != null) append("\n$crash\n")
         }
-        val name = job.substringBeforeLast('.').ifEmpty { "job" } + "_stopped_log.txt"
+        // a video that can go on has one log for all of it
+        val video = JobStore.peek(ctx)?.optString("name") == job
+        val base = job.substringBeforeLast('.').ifEmpty { "job" }
         val saved = runCatching {
-            "${Media.LOG_DIR}/${Media.savedName(ctx, Media.saveText(ctx, log, name), name)}"
+            "${Media.LOG_DIR}/" + if (video) JobLog.save(ctx, JobLog.earlier(ctx), log, base + "_clean_log.txt", unfinished = true).name
+            else (base + "_stopped_log.txt").let { name -> Media.savedName(ctx, Media.saveText(ctx, log, name), name) }
         }.getOrNull()
         crashFile(ctx).delete()
         jobEnded(ctx)

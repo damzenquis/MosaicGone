@@ -1,50 +1,105 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Light; values-night/themes.xml is the dark one. The user picks with the Light / Dark chip (see Theme.kt). -->
+    <!-- Both themes: the colours come from values/colors.xml and values-night/colors.xml. The user picks with the sun / moon
+         button (see Theme.kt). Every Material role in use is set, so dialogs, sheets, menus and fields match. -->
     <style name="Theme.MosaicGone" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/accent</item>
-        <item name="colorOnPrimary">@color/on_accent</item>
+        <item name="colorOnPrimary">@color/window_bg</item>
+        <item name="colorPrimaryContainer">@color/soft</item>
+        <item name="colorOnPrimaryContainer">@color/ink</item>
         <item name="colorSecondary">@color/accent</item>
+        <item name="colorOnSecondary">@color/window_bg</item>
+        <item name="colorSecondaryContainer">@color/soft</item>
+        <item name="colorOnSecondaryContainer">@color/ink</item>
+        <item name="colorControlActivated">@color/accent</item>
+        <item name="android:colorBackground">@color/window_bg</item>
+        <item name="colorOnBackground">@color/ink</item>
+        <item name="colorSurface">@color/window_bg</item>
+        <item name="colorOnSurface">@color/ink</item>
+        <item name="colorSurfaceVariant">@color/surface</item>
+        <item name="colorOnSurfaceVariant">@color/muted</item>
+        <item name="colorSurfaceContainerLowest">@color/window_bg</item>
+        <item name="colorSurfaceContainerLow">@color/window_bg</item>
+        <item name="colorSurfaceContainer">@color/surface</item>
+        <item name="colorSurfaceContainerHigh">@color/surface</item>
+        <item name="colorSurfaceContainerHighest">@color/surface</item>
+        <item name="colorOutline">@color/line</item>
+        <item name="colorOutlineVariant">@color/line</item>
+        <!-- square like the logo's tiles -->
+        <item name="shapeAppearanceCornerExtraLarge">@style/Tile</item>
+        <item name="shapeAppearanceCornerLarge">@style/Tile</item>
+        <item name="shapeAppearanceCornerMedium">@style/Tile</item>
+        <item name="shapeAppearanceCornerSmall">@style/Tile</item>
+        <item name="shapeAppearanceCornerExtraSmall">@style/Tile</item>
+        <item name="bottomSheetDialogTheme">@style/SheetDialog</item>
         <item name="android:textColorLink">@color/accent</item>
         <item name="android:windowBackground">@color/window_bg</item>
-        <item name="android:statusBarColor">@color/tint</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:navigationBarColor">@color/bars</item>
-        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">@color/window_bg</item>
+        <item name="android:windowLightStatusBar">@bool/light</item>
+        <item name="android:navigationBarColor">@color/window_bg</item>
+        <item name="android:windowLightNavigationBar">@bool/light</item>
     </style>
 
-    <!-- a little smaller than usual, so the name fits next to the header's buttons on narrow phones -->
-    <style name="HeaderTitle" parent="TextAppearance.Material3.TitleLarge">
-        <item name="android:textSize">20sp</item>
+    <style name="Tile" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">4dp</item>
     </style>
 
-    <style name="Label">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">14dp</item>
-        <item name="android:layout_marginBottom">4dp</item>
-        <item name="android:textSize">12sp</item>
+    <!-- the panel from the bottom (Sheet.kt): the screen's own background, without Material's tint for raised surfaces -->
+    <style name="SheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/SheetPanel</item>
+    </style>
+
+    <style name="SheetPanel" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">@color/window_bg</item>
+        <item name="android:elevation">0dp</item>
+        <item name="shapeAppearance">@style/Tile</item>
+    </style>
+
+    <!-- the one main button of a screen -->
+    <style name="Main" parent="Widget.Material3.Button">
+        <item name="android:minHeight">54dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/on_fill</item>
+        <item name="backgroundTint">@color/fill_states</item>
+        <item name="cornerRadius">4dp</item>
+    </style>
+
+    <style name="Plain" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:minHeight">54dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="strokeColor">@color/line</item>
+        <item name="cornerRadius">4dp</item>
+    </style>
+
+    <style name="TextLink" parent="Widget.Material3.Button.TextButton">
+        <item name="android:textSize">15sp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingLeft">8dp</item>
+        <item name="android:paddingRight">8dp</item>
+        <item name="cornerRadius">4dp</item>
+    </style>
+
+    <style name="Icon">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:tint">@color/ink</item>
+    </style>
+
+    <style name="Title">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/ink</item>
+        <item name="android:textSize">19sp</item>
+    </style>
+
+    <style name="Small">
         <item name="android:textColor">@color/muted</item>
-        <item name="android:letterSpacing">0.05</item>
-        <item name="android:textAllCaps">true</item>
-    </style>
-
-    <style name="Section">
-        <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">14dp</item>
-        <item name="android:textSize">12sp</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:textColor">@color/accent</item>
-    </style>
-
-    <!-- the small "…" and Light / Dark buttons -->
-    <style name="Chip">
-        <item name="android:layout_width">wrap_content</item>
-        <item name="android:layout_height">wrap_content</item>
-        <item name="android:background">@drawable/picker_bg</item>
-        <item name="android:paddingHorizontal">12dp</item>
-        <item name="android:paddingVertical">2dp</item>
-        <item name="android:textColor">@color/on_tint</item>
+        <item name="android:textSize">14sp</item>
     </style>
 </resources>

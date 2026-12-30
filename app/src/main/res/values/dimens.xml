@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <dimen name="header_height">64dp</dimen>
+    <!-- the least height of the chosen picture: little on short screens, so the settings under it stay in sight -->
+    <dimen name="picture_min">84dp</dimen>
 </resources>

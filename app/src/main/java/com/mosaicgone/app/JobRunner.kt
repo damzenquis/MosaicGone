@@ -27,6 +27,7 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -46,6 +47,8 @@ class JobProgress(
     private var lastStatus = 0L
     private var done = 0
     private var total = 0
+    /** what a continued job had finished before this step began: not counted in the time left */
+    private var doneAtStart = -1
     private var cachedStatus = ""
     private var cachedStatusAt = 0L
 
@@ -60,14 +63,16 @@ class JobProgress(
         synchronized(this) {
             step = text
             stepStart = SystemClock.elapsedRealtime()
-            done = 0; total = 0
+            done = 0; total = 0; doneAtStart = -1
         }
         log(text)
     }
 
     override fun progress(done: Int, total: Int) {
         val now = SystemClock.elapsedRealtime()
+        if (now - lastTick > 1000) { lastTick = now; onTick?.invoke() }
         val publishNow = synchronized(this) {
+            if (doneAtStart < 0) doneAtStart = done - 1
             this.done = done
             this.total = total
             now - lastStatus > 250 || done >= total
@@ -75,13 +80,18 @@ class JobProgress(
         if (publishNow) publish()
     }
 
-    override fun preview(img: Img) {
+    override fun preview(img: Img) = show(null, img)
+
+    override fun preview(before: Img, after: Img) = show(before, after)
+
+    private fun show(before: Img?, after: Img) {
         val now = SystemClock.elapsedRealtime()
         synchronized(this) {
-            if (now - lastPreview < 500) return
+            // the search only has its black and white mask to show
+            if (now - lastPreview < 500 || Step.of(step) == Step.FIND) return
             lastPreview = now
         }
-        Jobs.preview.value = timing.measure("preview") { Media.previewBitmap(img) }
+        Jobs.preview.value = timing.measure("preview") { Preview(before?.let { Media.previewBitmap(it) }, Media.previewBitmap(after)) }
     }
 
     override fun log(msg: String) {
@@ -102,6 +112,10 @@ class JobProgress(
         cachedStatus
     }
 
+    /** called about once per second from progress updates */
+    @Volatile var onTick: (() -> Unit)? = null
+    private var lastTick = 0L
+
     override fun heartbeat() {
         binder?.heartbeat()
     }
@@ -112,10 +126,28 @@ class JobProgress(
         val st = synchronized(this) {
             lastStatus = SystemClock.elapsedRealtime()
             val elapsed = (lastStatus - stepStart) / 1000.0
-            val eta = if (done > 0 && total > done) (elapsed / done * (total - done)).toLong() else -1L
+            val now = done - doneAtStart
+            val eta = if (done > 0 && total > done) (elapsed / now * (total - done)).toLong() else -1L
             JobStatus.Running(step, done, total, eta, emptyList())
         }
         onChange(st.copy(log = log.takeLast(40)))
+    }
+}
+
+/** The original or the app changed since the job started: only what is finished can be saved. */
+class CannotContinue(why: String) : IOException(why)
+
+/** The job stopped but its finished work is kept: it can be continued or saved. */
+class JobPaused(message: String) : Exception(message) {
+    companion object {
+        fun text(why: Stop, done: Int, total: Int): String {
+            val at = if (done > 0 && total > 0) " at ${Step.percent(Step.CLEAN, done, total)!!.toInt()}%" else ""
+            return when (why) {
+                Stop.TIME_LIMIT -> "Paused$at: Android's time limit for background work was reached. Open MosaicGone to continue."
+                Stop.STORAGE -> "Paused$at: the phone's storage is almost full. Free some space, then continue."
+                else -> "Paused$at. Continue any time, even after a restart."
+            }
+        }
     }
 }
 
@@ -131,6 +163,10 @@ class JobRunner(
     private val topo = CpuTopology.current
     private val binder = CoreBinder(opt.affinity, progress::log).also { progress.binder = it }
     private var framesOut = 0
+
+    /** videos: where to compare the original and the result */
+    var compareAt: CompareAt? = null
+        private set
 
     /** set when the result was saved but some of it could not be cleaned (see [noteUncleaned]) */
     var warning: String? = null
@@ -240,6 +276,7 @@ class JobRunner(
         if (opt.parallelColor && colorPool == null) progress.log("   --parallel_color: no spare cores on this phone, colour conversion stays on one thread")
         try {
             return when {
+                req.saveOnly -> saveUnfinished()
                 req.isVideo -> runVideo()
                 Media.isGif(ctx, req.media) -> runGif()
                 else -> runImage()
@@ -360,71 +397,133 @@ class JobRunner(
                     if (info.color.spec.isHdr) " HDR ${info.color.spec.transfer}" else if (info.tenBit) " 10-bit" else "", outFps,
                 ),
         )
+        info.note?.let { progress.log("   file: $it") }
         frameRate = outFps
-        val pts = ArrayList<Long>()
+        clearTemp()
+        val store = if (req.resume) JobStore.open(ctx) ?: throw IOException("The unfinished job's files are gone.") else JobStore.create(ctx, req)
         var decoderLogged = false
-        val open = {
+        val cancelled = { progress.isCancelled }
+        val openAt = { from: Int ->
             val announce = !decoderLogged
             decoderLogged = true
-            VideoFrameSource(ctx, req.media, info, outW, outH, startUs, endUs, opt.fps, pts, timing, progress::log, colorPool, announce)
+            VideoFrameSource(ctx, req.media, info, outW, outH, startUs, endUs, opt.fps, store.pts, timing, progress::log, colorPool, announce, from, cancelled)
         }
-        clearTemp()
-        val tmp = File(ctx.cacheDir, "$TEMP_NAME.mp4")
-        val sink = VideoFrameSink(ctx, tmp, outFps, pts, if (info.hasAudio) req.media else null, startUs, endUs, progress::log, timing, info, colorPool)
+        val total = { store.found.size }
         try {
-            try {
-                sink.use {
-                    val pipe = pipeline()
-                    val netM = maskNet()
-                    pipe.cleanMosaicVideoRestorer(open, sink, restorer(video = true), netM)
-                    noteUncleaned(pipe, sink.frameCount)
-                    progress.step("Step:4/4 -- Convert images to video")
-                    if (sink.frameCount == 0) throw IllegalStateException("No frames were produced.")
-                }
-            } catch (e: Throwable) {
-                // the sink has closed what it wrote into a playable file: keep it instead of losing hours of work
-                framesOut = sink.writtenCount
-                if (e !is CancelledException && sink.outputs.isNotEmpty() && sink.writtenCount > 0) {
-                    val saved = runCatching { saveVideos(sink.outputs, "${baseName()}_${suffix()}_partial") }.getOrNull()
-                    if (saved != null) {
-                        progress.log(String.format(Locale.US, "Saved the part finished before the error (%d frames, %.1f s) to %s", sink.writtenCount, sink.writtenCount / outFps, saved.second))
-                        throw IOException("${e.message ?: e}\n\nThe part finished before the error was saved to ${saved.second}.", e)
-                    }
-                }
-                throw e
+            if (req.resume) {
+                JobStore.blocked(ctx, store.json)?.let { throw CannotContinue(it) }
+                // same size as before, whatever memory is free now: the frames must match
+                outW = store.json.getInt("w"); outH = store.json.getInt("h")
+                progress.log("   continuing an unfinished job: ${store.found.size} frame(s) searched, ${store.written} finished")
+            } else {
+                store.json.put("w", outW).put("h", outH).put("fps", outFps); store.save()
             }
-            framesOut = sink.writtenCount
-            progress.step("Saving")
-            return saveVideos(sink.outputs, "${baseName()}_${suffix()}").also {
-                val n = sink.outputs.size
-                if (n > 1) warning = listOfNotNull(
-                    warning, "The video encoder was interrupted and the pieces could not be joined, so the video was saved as $n files (the others end in _part2 and so on).",
-                ).joinToString("\n")
+            if (info.hasAudio) timing.measure("audio") { store.copyAudio(ctx, req.media, startUs, endUs, progress::log) }
+            progress.onTick = { watchStorage(store) }
+            val sink = VideoFrameSink(store, outFps, progress::log, timing, info, colorPool, cancelled)
+            sink.use {
+                val pipe = pipeline()
+                val netM = maskNet()
+                try {
+                    pipe.cleanVideo(openAt, sink, restorer(video = true), netM, store)
+                } finally {
+                    if (pipe.uncleanedFrames > 0) { store.json.put("uncleaned", store.json.optInt("uncleaned") + pipe.uncleanedFrames); store.save() }
+                }
+                progress.step("Step:4/4 -- Convert images to video")
+                if (sink.frameCount == 0) throw IllegalStateException("No frames were produced.")
+            }
+            // a source that stopped being readable partway must not pass as a complete video. The search can only notice an
+            // end that came too early by the length the file states; cleaning is checked against what the search found.
+            // A file that states none is compared with its sound.
+            val length = if (info.durationUs > 0) info.durationUs else store.json.optLong("soundEnd")
+            val want = (if (endUs > 0) min(endUs, length) else length) - startUs
+            val missing = want - (store.pts.lastOrNull() ?: 0L) - (1e6 / info.fps).toLong()
+            if (missing > max(1_000_000L, want / 50)) {
+                store.json.put("missing", missing / 1e6); store.save()
+                progress.log("   the video or its sound is %.1f s long but could be read only up to %.1f s".format(Locale.US, want / 1e6, (want - missing) / 1e6))
+            }
+            if (info.percentRead in 0 until 50) { store.json.put("percent", info.percentRead); store.save() }
+            if (store.written < store.found.size) throw IOException("The original video could not be read to its end (${store.written} of ${store.found.size} frames).")
+            return saveStore(store, "${baseName()}_${suffix()}", outFps)
+        } catch (e: Throwable) {
+            store.close()
+            framesOut = store.written
+            when {
+                e is CancelledException && Jobs.stop == Stop.SAVE -> return saveStore(store, "${baseName()}_${suffix()}_partial", outFps)
+                e is CancelledException && Jobs.stop == Stop.DISCARD -> { store.delete(); throw e }
+                e is CancelledException -> throw JobPaused(JobPaused.text(Jobs.stop, store.written, total()))
+                // nothing finished: nothing to keep
+                store.written == 0 && store.found.isEmpty() -> { store.delete(); throw e }
+                e is CannotContinue -> throw IOException("${e.message} It cannot continue." + if (store.written > 0) " The finished part can still be saved from the start screen." else "")
+                isFull(e) -> throw JobPaused(JobPaused.text(Stop.STORAGE, store.written, total()))
+                else -> throw IOException("${e.message ?: e}\n\nThe finished part is kept (${store.written} of ${total()} frames). You can try to continue, or save it.", e)
             }
         } finally {
-            clearTemp()
+            progress.onTick = null
         }
     }
 
-    /** Removes the job's temporary videos, and any an earlier job left behind (one job runs at a time). */
+    private fun isFull(e: Throwable): Boolean = generateSequence(e) { it.cause }.any { (it as? android.system.ErrnoException)?.errno == android.system.OsConstants.ENOSPC || it.message?.contains("ENOSPC") == true }
+
+    /** Stops the job while there is still room to save what is finished. */
+    private fun watchStorage(store: JobStore) {
+        if (Jobs.stop == Stop.NONE && ctx.filesDir.usableSpace < store.videoBytes * 11 / 10 + RESERVE) {
+            progress.log("   storage is almost full: pausing the job while its work can still be saved")
+            Jobs.stop = Stop.STORAGE
+        }
+    }
+
+    /** Only makes the video from what an unfinished job left. */
+    fun saveUnfinished(): Pair<Uri, String> {
+        val store = JobStore.open(ctx) ?: throw IOException("The unfinished job's files are gone.")
+        if (store.written == 0) throw IOException("No frame was finished yet.")
+        return saveStore(store, "${baseName()}_${suffix()}_partial", store.json.getDouble("fps"))
+    }
+
+    /** Makes the finished video(s) straight in the Gallery; the job's folder is deleted only after that worked. */
+    private fun saveStore(store: JobStore, base: String, fps: Double): Pair<Uri, String> {
+        progress.step("Saving")
+        framesOut = store.written
+        compareAt = compareFrame(store)
+        // the app was closed while it saved: remove the hidden, unfinished Gallery entry that left
+        store.json.optString("saving").takeIf { it.isNotEmpty() }?.let { u -> if (Media.isPending(ctx, Uri.parse(u))) runCatching { ctx.contentResolver.delete(Uri.parse(u), null, null) } }
+        var first: Pair<Uri, String>? = null
+        for (k in store.runs.indices) {
+            val name = if (k == 0) "$base.mp4" else "${base}_part${k + 1}.mp4"
+            val uri = timing.measure("save") { 
+                Media.writeVideo(ctx, name, { store.json.put("saving", it.toString()); store.save() }) { fd -> store.mux(k, fd, (1e6 / fps).toLong()) }
+             }
+            val savedAs = "Movies/MosaicGone/${Media.savedName(ctx, uri, name)}"
+            if (first == null) first = uri to savedAs else progress.log("   also saved $savedAs")
+        }
+        if (store.runs.size > 1) warn("The phone continued with a different video encoder, so the video was saved as ${store.runs.size} files (the others end in _part2 and so on).")
+        store.json.optInt("uncleaned").let { if (it > 0) warn("$it of ${store.written} frames could not be cleaned and were saved unchanged (details in the log).") }
+        store.json.optDouble("missing", 0.0).let { if (it > 0) warn("The last %.0f seconds of the original could not be read, so they are missing.".format(Locale.US, it)) }
+        store.json.optInt("percent").let { if (it > 0) warn("Only $it% of the original file could be read, so the video may be shorter than the original.") }
+        if (store.json.optBoolean("noSound")) warn("The sound could not be read, so the video is silent.")
+        val r = first ?: throw IllegalStateException("No frames were produced.")
+        store.delete()
+        return r
+    }
+
+    /** A finished frame with a mosaic, near the middle of the video, for the before / after picture (times in µs). */
+    private fun compareFrame(store: JobStore): CompareAt? {
+        val n = minOf(store.runs.firstOrNull()?.samples ?: 0, store.found.size, store.pts.size)
+        val biggest = (0 until n).maxOfOrNull { store.found[it].size } ?: return null
+        val i = (0 until n).filter { store.found[it].size * 2 > biggest }.minByOrNull { kotlin.math.abs(it - n / 2) } ?: return null
+        return CompareAt((opt.startTime * 1e6).toLong() + store.pts[i], store.pts[i])
+    }
+
+    private fun warn(s: String) { warning = listOfNotNull(warning, s).joinToString("\n") }
+
+    /** Removes temporary videos that version 0.6 left behind. */
     private fun clearTemp() {
         ctx.cacheDir.listFiles { f -> f.name.startsWith(TEMP_NAME) }?.forEach { it.delete() }
     }
 
-    /** Saves the result file(s) to Movies/MosaicGone; returns the first one. */
-    private fun saveVideos(files: List<File>, base: String): Pair<Uri, String> {
-        var first: Pair<Uri, String>? = null
-        for ((i, f) in files.withIndex()) {
-            val name = if (i == 0) "$base.mp4" else "${base}_part${i + 1}.mp4"
-            val uri = timing.measure("save") { Media.saveVideo(ctx, f, name) }
-            val savedAs = "Movies/MosaicGone/${Media.savedName(ctx, uri, name)}"
-            if (first == null) first = uri to savedAs
-            if (i > 0) progress.log("   also saved $savedAs")
-        }
-        return first ?: throw IllegalStateException("No frames were produced.")
-    }
-
     private companion object {
         const val TEMP_NAME = "mosaicgone_out"
+        /** kept free besides the room for the finished video */
+        const val RESERVE = 100L shl 20
     }
 }
