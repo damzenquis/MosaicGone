@@ -7,12 +7,12 @@
 <p align="center">
   Open-source, on-device restoration of pixelated photos, GIFs and videos for Android.<br>
   Finds the mosaic, rebuilds the area, and leaves the rest of the picture alone.<br>
-  No account, no uploads, no network access.
+  No account, no uploads: your files never leave the phone.
 </p>
 
 <p align="center">
   <a href="https://github.com/damzenquis/MosaicGone/releases/latest"><b>Download the latest APK</b></a>
-  · Version 0.7.0 · Android 10 or newer · License: AGPL-3.0
+  · Version 0.7.1 · Android 10 or newer · License: AGPL-3.0
 </p>
 
 <p align="center">
@@ -51,7 +51,11 @@
   Resume and Cancel. If Android stops the app, the next start tells you why.
 - **Detailed logs:** one file per job, with timing for each step, which parts of a video were restored, and why others were not.
 - **Light and dark themes.**
-- **Private by design:** the app does not request the internet permission. Everything runs on the phone.
+- **Update check:** when a new version is out, the app says so when you open it, with a button to download it. You can also
+  look under **Update** in the side panel.
+- **Private by design:** everything runs on the phone, and your files are never uploaded. The app uses the internet only to
+  ask GitHub for the latest version's number, when you open it or its Update window. It works the same without a
+  connection.
 
 ## Install
 

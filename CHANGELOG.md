@@ -8,6 +8,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 What is planned next is in the README's [Roadmap](README.md#roadmap).
 
+## [0.7.1] - 2026-12-30
+
+### Added
+- **Update,** in the side panel below Support: shows the installed version and whether there is a newer one, with a button
+  to download it.
+- **A check when the app is opened.** It shows the same window if there is a newer version, and nothing otherwise. It does
+  not run while a job is running.
+
+### Changed
+- The app now has the internet permission, for this check only: it asks GitHub for the latest version's number. Nothing
+  about you, your phone or your files is sent.
+
 ## [0.7.0] - 2026-12-29
 
 ### Added
