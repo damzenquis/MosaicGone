@@ -10,6 +10,9 @@
     <!-- asks once (system dialog) to keep long jobs from being stopped while the app is in the background -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- only for Update.kt: asks GitHub for the latest version's number when the app or its Update window is opened -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- lint (DataExtractionRules): allowBackup="false" turns cloud backup off; on Android 12+ a phone-to-phone transfer
          may still copy the app's small settings (theme, options, job marker), which is harmless, so no rules file -->
     <application

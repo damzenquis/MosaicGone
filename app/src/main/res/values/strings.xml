@@ -9,6 +9,7 @@
     <string name="to_light">Switch to light</string>
     <string name="to_dark">Switch to dark</string>
     <string name="support">Support</string>
+    <string name="update">Update</string>
     <string name="help">Help</string>
     <string name="about">About</string>
     <string name="credits">Credits</string>
@@ -51,4 +52,13 @@
     <string name="play">Play</string>
     <string name="compare_hint">Before and after. Drag to compare.</string>
     <string name="log_hint">Log with timing breakdown, saved to Download/MosaicGone. Tap to open, long-press to share.</string>
+
+    <string name="update_installed">Installed: version %1$s</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_none">You have the latest version.</string>
+    <string name="update_available">Version %1$s is available.</string>
+    <string name="update_failed">Could not check for updates. Check your internet connection.</string>
+    <string name="update_note">You have an unfinished video. Finish or save it before you install: it cannot continue after an update.</string>
+    <string name="update_download">Download %1$s</string>
+    <string name="update_retry">Try again</string>
 </resources>

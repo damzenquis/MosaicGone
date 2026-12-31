@@ -200,6 +200,7 @@ class MainActivity : AppCompatActivity() {
         drawer = v(R.id.drawer)
         Insets.apply(v(R.id.screen), v(R.id.header), v<NavigationView>(R.id.sidePanel).getHeaderView(0))
         onBackPressedDispatcher.addCallback(this, back)
+        Update.checkOnOpen(this)
         v<ImageButton>(R.id.themeBtn).apply {
             val dark = Theme.isDark(this@MainActivity)
             setImageResource(if (dark) R.drawable.ic_sun else R.drawable.ic_moon)
@@ -288,6 +289,7 @@ class MainActivity : AppCompatActivity() {
             drawer.closeDrawer(GravityCompat.END)
             when (item.itemId) {
                 R.id.support -> showSupport()
+                R.id.update -> Update.show(this)
                 R.id.help -> showHelp()
                 R.id.about -> showAbout()
                 R.id.credits -> showCredits()
